@@ -2,6 +2,8 @@
 
 Thanks for helping. The best way in is an [issue](https://github.com/0xskars/agent-monitor-mimamori/issues/new/choose): a bug with steps to reproduce, or an idea with the problem it solves.
 
+Everyone taking part, in issues, pull requests and discussions, follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Prerequisites
 
 - [Orca](https://orca.dev) 1.4.274 or newer, with its `orca` CLI.
