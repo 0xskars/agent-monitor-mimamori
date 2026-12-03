@@ -1,0 +1,165 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "agent-monitor-mimamori",
+  "name": "Agent Monitor Mimamori",
+  "version": "0.1.0",
+  "description": "Agent monitor for Orca: status, RAM, CPU, tokens and subagents of every session, with charts, alerts and a quick close for stale ones.",
+  "author": {
+    "name": "0xskars"
+  },
+  "repository": "https://github.com/0xskars/agent-monitor-mimamori",
+  "homepage": "https://github.com/0xskars/agent-monitor-mimamori#readme",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "agent-monitor-mimamori",
+        "title": "Agent Monitor Mimamori",
+        "icon": {
+          "path": "M1.5 13.5 H22.5 M3 13.5 A9 9 0 0 1 21 13.5 M7 13.5 A5 5 0 0 1 17 13.5 M5 17.5 Q12 21.5 19 17.5 M10.75 13.5 A1.25 1.25 0 0 1 13.25 13.5 A1.25 1.25 0 0 1 10.75 13.5",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "src/ui/panel.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "pulse.toggleSidebar",
+        "title": "Agent Monitor Mimamori: Toggle sidebar",
+        "action": "sidebar.right.toggle"
+      },
+      {
+        "id": "pulse.sample",
+        "title": "Agent Monitor Mimamori: Sample now"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "pulse",
+        "text": "Agents",
+        "icon": "activity",
+        "tooltip": "Agent Monitor Mimamori",
+        "command": "pulse.toggleSidebar"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.tool.before"
+      },
+      {
+        "event": "agent.tool.after"
+      }
+    ],
+    "settings": [
+      {
+        "key": "sample.seconds",
+        "title": "Sample every (seconds)",
+        "description": "How often RAM and CPU are read. Each sample runs Orca's resource sweep, so keep it at a few seconds.",
+        "type": "integer",
+        "default": 5,
+        "minimum": 2,
+        "maximum": 60
+      },
+      {
+        "key": "close.method",
+        "title": "How to close a session",
+        "description": "'cli' closes it in the background with the orca CLI, in any workspace. 'focus' shows the session first and closes it with the plugin API, so Orca's view moves to it. Either way only after you press Close twice.",
+        "type": "string",
+        "enum": [
+          "cli",
+          "focus"
+        ],
+        "default": "cli"
+      },
+      {
+        "key": "idle.hours",
+        "title": "Idle after (hours)",
+        "description": "An agent that is done and printed nothing for this long counts as idle and can be closed in bulk.",
+        "type": "number",
+        "default": 2,
+        "minimum": 0.25,
+        "maximum": 720
+      },
+      {
+        "key": "alert.memoryMB",
+        "title": "Alert above RAM (MB)",
+        "description": "Notify when one session uses more memory than this. 0 turns it off.",
+        "type": "integer",
+        "default": 2048,
+        "minimum": 0,
+        "maximum": 262144
+      },
+      {
+        "key": "alert.blockedMinutes",
+        "title": "Alert when waiting (minutes)",
+        "description": "Notify when an agent has been waiting for you this long. 0 turns it off.",
+        "type": "integer",
+        "default": 10,
+        "minimum": 0,
+        "maximum": 1440
+      },
+      {
+        "key": "outside.enabled",
+        "title": "Agents outside Orca",
+        "description": "List agent CLIs (omp, claude, codex, opencode, …) running in other terminal apps or left behind, with a Quit that sends them SIGTERM.",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "history:read"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ],
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Agent Monitor Mimamori: status, RAM, CPU and subagents of every agent in Orca, beside its panel"
+  },
+  "screenshots": [
+    {
+      "path": "images/panel-dark.png",
+      "alt": "The panel three times: the list of agents with memory and CPU charts, one agent's details with its subagents, and agents running outside Orca",
+      "caption": "Agents, details and agents outside Orca",
+      "theme": "dark"
+    },
+    {
+      "path": "images/panel-light.png",
+      "alt": "The panel three times: the list of agents with memory and CPU charts, one agent's details with its subagents, and agents running outside Orca",
+      "caption": "Agents, details and agents outside Orca",
+      "theme": "light"
+    }
+  ]
+}

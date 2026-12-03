@@ -1,0 +1,316 @@
+// Samples every terminal on a timer: agent status from the plugin API, RAM and CPU from Orca's
+// resource sweep (the orca CLI), process trees from `ps`, subagents from the tool hooks. The
+// status bar item keeps this worker running while the plugin is enabled.
+import { execFile } from 'node:child_process'
+import { cpus } from 'node:os'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { ActivityTracker } from './activity'
+import { recordSample } from './history'
+import {
+  alertsFor,
+  applyStatus,
+  buildRows,
+  childrenByParent,
+  cliFailure,
+  findStrays,
+  isAgentCommand,
+  isHelperProcess,
+  orcaRoots,
+  parseArgs,
+  parsePs,
+  parseSweep,
+  parseTerminals,
+  PS_FORMAT,
+  readSettings,
+  statusBarFor,
+  totalsOf,
+  type AlertMemory,
+  type CliTerminal,
+  type Proc,
+  type PulseSettings,
+  type SessionInfo,
+  type Sweep,
+  type WorkspaceView
+} from './model'
+import type { CloseResult, PulseHistory, PulseSnapshot, Stray } from './protocol'
+
+type ProcessTable = { procs: Proc[]; children: Map<number, Proc[]> }
+
+const SESSIONS_EVERY_MS = 30_000
+const SESSION_LIMIT = 200
+const EXEC_TIMEOUT_MS = 15_000
+
+/** Orca exports it where it knows the executable; Linux names it orca-ide (orca is the screen reader). */
+const ORCA_CLI = process.env.ORCA_CLI_COMMAND || (process.platform === 'linux' ? 'orca-ide' : 'orca')
+const CORES = Math.max(1, cpus().length)
+/** Orca's terminal handles; anything else is refused before it can reach the CLI as an argument. */
+const TERMINAL_HANDLE = /^term_[\w-]+$/
+
+let stop: (() => void) | null = null
+
+export default function activate(orca: OrcaWorkerApi): void {
+  const tracker = new ActivityTracker()
+  const history: PulseHistory = {}
+  const alerted: AlertMemory = { memory: new Set(), waiting: new Set() }
+  let snapshot: PulseSnapshot | null = null
+  let sessions = new Map<string, SessionInfo>()
+  let sessionsAt = 0
+  let running: Promise<PulseSnapshot> | null = null
+  let timer: number | undefined
+  let stopped = false
+
+  async function settings(): Promise<PulseSettings> {
+    return readSettings(await orca.settings.get())
+  }
+
+  async function readWorkspaces(): Promise<WorkspaceView[]> {
+    const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
+    const views = await Promise.all(
+      workspaces
+        .filter((workspace) => (workspace.status?.terminalCount ?? 0) > 0)
+        .map(async (workspace): Promise<WorkspaceView | null> => {
+          try {
+            const [agents, terminals] = await Promise.all([
+              orca.host.call('agents.list', { workspaceId: workspace.id }),
+              orca.host.call('terminal.list', { workspaceId: workspace.id })
+            ])
+            // Orca names a folder workspace "<folder> workspace"; the folder is enough here.
+            const base = workspace.kind === 'folder' ? workspace.name.replace(/ workspace$/i, '') : workspace.name
+            const name = workspace.project && workspace.project !== base ? `${workspace.project} · ${base}` : base
+            return { name, agents: agents.agents, terminals: terminals.terminals }
+          } catch (error) {
+            // A workspace removed between the two calls.
+            orca.log(`skipped ${workspace.id}: ${message(error)}`)
+            return null
+          }
+        })
+    )
+    return views.filter((view): view is WorkspaceView => view !== null)
+  }
+
+  async function readSessions(now: number): Promise<void> {
+    if (now - sessionsAt < SESSIONS_EVERY_MS) return
+    sessionsAt = now
+    try {
+      const result = await orca.host.call('agent.listSessions', { limit: SESSION_LIMIT })
+      sessions = new Map(
+        result.sessions.map((session) => [
+          session.sessionId,
+          { createdAt: session.createdAt, tokens: session.totalTokens, messages: session.messageCount }
+        ])
+      )
+    } catch (error) {
+      orca.log(`agent.listSessions: ${message(error)}`)
+    }
+  }
+
+  async function sample(): Promise<PulseSnapshot> {
+    running ??= measure().finally(() => {
+      running = null
+    })
+    return running
+  }
+
+  async function measure(): Promise<PulseSnapshot> {
+    const now = Date.now()
+    const config = await settings()
+    const [workspaces, sweep, terminals, ps] = await Promise.all([
+      readWorkspaces(),
+      runJson(['diagnostics', 'memory', '--json']).then(parseSweep).then(ok, failed<Sweep>),
+      runJson(['terminal', 'list', '--json']).then(parseTerminals).then(ok, failed<Map<string, CliTerminal>>),
+      process.platform === 'win32'
+        ? ok<ProcessTable | null>(null)
+        : run('/bin/ps', ['-A', '-o', PS_FORMAT])
+            .then((out): ProcessTable => {
+              const procs = parsePs(out)
+              return { procs, children: childrenByParent(procs) }
+            })
+            .then(ok, failed<ProcessTable>),
+      readSessions(now)
+    ])
+    const rows = buildRows({
+      now,
+      idleMs: config.idleMs,
+      workspaces,
+      terminals: terminals.value,
+      sweep: sweep.value,
+      children: ps.value?.children ?? null,
+      sessions,
+      activity: (handle) => tracker.get(handle)
+    })
+    tracker.retain(new Set(rows.map((row) => row.handle)))
+    const error = sweep.error ?? terminals.error
+    let strays: Stray[] = []
+    if (config.showStrays && ps.value) {
+      const { procs, children } = ps.value
+      const terminalPids = [...(sweep.value?.ptys.values() ?? [])].map((usage) => usage.pid)
+      strays = await withoutHelpers(findStrays(procs, children, [...orcaRoots(procs, process.pid), ...terminalPids], now))
+    }
+    const next: PulseSnapshot = {
+      at: now,
+      rows,
+      totals: totalsOf(rows),
+      app: sweep.value?.app ?? null,
+      error: error ? `Couldn't read RAM and CPU with \`${ORCA_CLI}\`: ${error}` : null,
+      closeMethod: config.closeMethod,
+      cores: CORES,
+      strays
+    }
+    snapshot = next
+    recordSample(history, next)
+    publish(next, config)
+    for (const alert of alertsFor(rows, config, now, alerted)) {
+      void orca.host.call('notifications.show', alert).catch((failure) => orca.log(`notify: ${message(failure)}`))
+    }
+    return next
+  }
+
+  function publish(next: PulseSnapshot, config: PulseSettings): void {
+    orca.panels.post('pulse.snapshot', next)
+    void orca.host
+      .call('statusBar.update', { id: 'pulse', ...statusBarFor(next, config) })
+      .catch((error) => orca.log(`statusBar.update: ${message(error)}`))
+  }
+
+  async function loop(): Promise<void> {
+    try {
+      await sample()
+    } catch (error) {
+      orca.log(`sample failed: ${message(error)}`)
+    }
+    if (stopped) return
+    const { sampleMs } = await settings().catch(() => readSettings({}))
+    if (!stopped) timer = setTimeout(loop, sampleMs)
+  }
+
+  /** Only terminals the latest sample showed, by an id Orca issued, ever reach close or focus. */
+  function shown(handle: string): boolean {
+    return TERMINAL_HANDLE.test(handle) && (snapshot?.rows.some((row) => row.handle === handle) ?? false)
+  }
+
+  async function close(handles: readonly string[]): Promise<CloseResult> {
+    const { closeMethod } = await settings()
+    const result: CloseResult = { closed: [], failed: [] }
+    for (const handle of handles) {
+      if (!shown(handle)) {
+        result.failed.push({ handle, error: 'Not a terminal this panel shows' })
+        continue
+      }
+      try {
+        if (closeMethod === 'cli') {
+          await runJson(['terminal', 'close', '--terminal', handle, '--json'])
+        } else {
+          const { focused } = await orca.host.call('terminal.focus', { terminalId: handle })
+          if (!focused) throw new Error('Orca did not show the terminal, so it was left open')
+          await orca.host.call('terminal.close', { terminalId: handle })
+        }
+        result.closed.push(handle)
+      } catch (error) {
+        result.failed.push({ handle, error: message(error) })
+      }
+    }
+    if (result.closed.length > 0) void sample().catch((error) => orca.log(`sample failed: ${message(error)}`))
+    return result
+  }
+
+  /** Ends an agent outside Orca the way closing its window would: SIGTERM, so it can save and
+   *  exit. Only a process the latest sample listed, and only while it still is that agent. */
+  async function quit(pid: number): Promise<{ quit: boolean }> {
+    const stray = snapshot?.strays.find((candidate) => candidate.pid === pid)
+    if (!stray) throw new Error('Not an agent this panel shows')
+    const current = (await run('/bin/ps', ['-o', 'comm=', '-p', String(pid)]).catch(() => '')).trim()
+    if (!isAgentCommand(current.slice(current.lastIndexOf('/') + 1))) throw new Error(`${stray.agent} (pid ${pid}) has already exited`)
+    process.kill(pid, 'SIGTERM')
+    void sample().catch((error) => orca.log(`sample failed: ${message(error)}`))
+    return { quit: true }
+  }
+
+  orca.panels.handle('pulse.get', () => ({ snapshot, history }))
+  orca.panels.handle('pulse.sample', () => sample())
+  orca.panels.handle('pulse.close', ({ handles }) => close(handles))
+  orca.panels.handle('pulse.focus', ({ handle }) => {
+    if (!shown(handle)) throw new Error('Not a terminal this panel shows')
+    return orca.host.call('terminal.focus', { terminalId: handle })
+  })
+  orca.panels.handle('pulse.quit', ({ pid }) => quit(pid))
+
+  orca.commands.register('pulse.sample', async () => {
+    const { totals } = await sample()
+    return `${totals.working} working, ${totals.waiting} waiting, ${totals.idle} idle of ${totals.agents} agents`
+  })
+
+  orca.events.on('agent.status.changed', async (event) => {
+    if (event.terminalId && event.state === 'done') tracker.settle(event.terminalId)
+    const patched = snapshot && applyStatus(snapshot, event)
+    if (!patched) return
+    snapshot = patched
+    publish(patched, await settings())
+  })
+
+  orca.hooks.on('agent.tool.before', (event) => {
+    tracker.before(event, Date.now())
+  })
+  orca.hooks.on('agent.tool.after', (event) => {
+    tracker.after(event, Date.now())
+  })
+
+  stop = () => {
+    stopped = true
+    clearTimeout(timer)
+  }
+  void loop()
+}
+
+export function deactivate(): void {
+  stop?.()
+  stop = null
+}
+
+type Outcome<T> = { value: T | null; error: string | null }
+
+function ok<T>(value: T): Outcome<T> {
+  return { value, error: null }
+}
+
+function failed<T>(error: unknown): Outcome<T> {
+  return { value: null, error: message(error) }
+}
+
+/** Drops agents' own background helpers, which `comm` alone cannot tell from sessions. */
+async function withoutHelpers(strays: Stray[]): Promise<Stray[]> {
+  if (strays.length === 0) return strays
+  const args = parseArgs(await run('/bin/ps', ['-o', 'pid=,args=', '-p', strays.map((stray) => stray.pid).join(',')]).catch(() => ''))
+  return strays.filter((stray) => !isHelperProcess(args.get(stray.pid) ?? ''))
+}
+
+function run(file: string, args: readonly string[]): Promise<string> {
+  // Promise.withResolvers is outside the ES2022 lib the plugin types target.
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { timeout: EXEC_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout)
+      if (error.code === 'ENOENT') return reject(new Error(`${file} not found`))
+      // The orca CLI prints its error envelope on stdout and exits non-zero.
+      reject(new Error(parsedFailure(stdout) ?? (stderr.trim() || error.message)))
+    })
+  })
+}
+
+function parsedFailure(stdout: string): string | null {
+  try {
+    return cliFailure(JSON.parse(stdout))
+  } catch {
+    return null
+  }
+}
+
+/** Runs the orca CLI and unwraps its `{ ok, result | error }` envelope. */
+async function runJson(args: readonly string[]): Promise<unknown> {
+  const output: unknown = JSON.parse(await run(ORCA_CLI, args))
+  const failure = cliFailure(output)
+  if (failure !== null) throw new Error(failure)
+  return output
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}

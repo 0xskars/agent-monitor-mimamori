@@ -1,0 +1,204 @@
+import { assert, test } from 'orca/testing'
+import { TOTAL_SERIES, type PulseRow, type PulseSnapshot, type Track } from '../protocol'
+import { around, fromZero, linePath, niceMax } from './chart'
+import { IDLE, quitKey, renderPanel, visibleRows, type ViewState } from './view'
+
+const NOW = 1_800_000_000_000
+
+function row(handle: string, overrides: Partial<PulseRow> = {}): PulseRow {
+  return {
+    handle,
+    title: handle,
+    workspace: 'ws',
+    agent: 'omp',
+    state: 'working',
+    stateSince: NOW - 60_000,
+    task: null,
+    sessionId: null,
+    sessionStartedAt: null,
+    tokens: null,
+    messages: null,
+    lastOutputAt: null,
+    pid: 1,
+    cpu: 1,
+    memory: 1024,
+    processes: 1,
+    top: [],
+    subagents: [],
+    tool: null,
+    toolCalls: 0,
+    idle: false,
+    ...overrides
+  }
+}
+
+function snapshotOf(rows: PulseRow[]): PulseSnapshot {
+  return {
+    at: NOW,
+    rows,
+    totals: {
+      agents: rows.length,
+      working: 0,
+      waiting: 0,
+      idle: rows.filter((r) => r.idle).length,
+      subagents: 0,
+      cpu: rows.reduce((sum, r) => sum + (r.cpu ?? 0), 0),
+      memory: 0
+    },
+    app: null,
+    error: null,
+    closeMethod: 'cli',
+    cores: 10,
+    strays: []
+  }
+}
+
+const VIEW: ViewState = {
+  sort: 'memory',
+  agentsOnly: true,
+  filter: null,
+  expanded: new Set(),
+  confirming: null,
+  closing: new Set(),
+  notice: null,
+  outsideOpen: false,
+  range: '15m'
+}
+
+test('sorts by the chosen column and hides plain terminals when asked', () => {
+  const rows = [
+    row('small', { memory: 10, cpu: 90, sessionStartedAt: NOW - 1000 }),
+    row('big', { memory: 900, cpu: 1, sessionStartedAt: NOW - 9000 }),
+    row('shell', { state: null, agent: null, memory: 5000, cpu: 0.5 }),
+    row('unmeasured', { memory: null, cpu: null })
+  ]
+  assert.deepEqual(
+    visibleRows(rows, { sort: 'memory', agentsOnly: true, filter: null }).map((r) => r.handle),
+    ['big', 'small', 'unmeasured']
+  )
+  assert.deepEqual(
+    visibleRows(rows, { sort: 'cpu', agentsOnly: false, filter: null }).map((r) => r.handle),
+    ['small', 'big', 'shell', 'unmeasured']
+  )
+  assert.deepEqual(
+    visibleRows(rows, { sort: 'age', agentsOnly: true, filter: null }).map((r) => r.handle),
+    ['big', 'small', 'unmeasured']
+  )
+  assert.deepEqual(
+    visibleRows([row('done', { state: 'done' }), row('needs', { state: 'blocked' }), row('busy')], { sort: 'state', agentsOnly: true, filter: null }).map((r) => r.handle),
+    ['busy', 'needs', 'done']
+  )
+})
+
+test('CPU reads as a share of the whole machine, with cores in the details', () => {
+  const html = renderPanel(snapshotOf([row('t', { cpu: 132 })]), {}, { ...VIEW, expanded: new Set(['t']) }, NOW)
+  assert.match(html, />13%</)
+  assert.ok(!html.includes('132%'))
+  assert.match(html, /1\.3 cores/)
+  assert.match(html, /1\.3 of 10 cores/)
+})
+
+test('titles from agents are escaped', () => {
+  const html = renderPanel(snapshotOf([row('t', { title: '<img src=x onerror=alert(1)>' })]), {}, VIEW, NOW)
+  assert.ok(!html.includes('<img src=x'))
+  assert.ok(html.includes('&#60;img src=x'))
+})
+
+test('close asks for a second press, for one session and for every idle one', () => {
+  const rows = [row('a', { idle: true, state: 'done' }), row('b', { idle: true, state: 'done' }), row('c')]
+  const open = { ...VIEW, expanded: new Set(['c']) }
+  assert.match(renderPanel(snapshotOf(rows), {}, open, NOW), /2 idle/)
+  assert.match(renderPanel(snapshotOf(rows), {}, open, NOW), />Close idle</)
+  assert.match(renderPanel(snapshotOf(rows), {}, open, NOW), />Close session</)
+  assert.match(renderPanel(snapshotOf(rows), {}, { ...open, confirming: IDLE }, NOW), />Close 2\?</)
+  assert.match(renderPanel(snapshotOf(rows), {}, { ...open, confirming: 'c' }, NOW), />Close it\?</)
+  assert.ok(!renderPanel(snapshotOf([row('c')]), {}, VIEW, NOW).includes('Close idle'))
+})
+
+test('the chosen sort and scope are the pressed segments', () => {
+  const html = renderPanel(snapshotOf([row('a')]), {}, { ...VIEW, sort: 'tokens', agentsOnly: false }, NOW)
+  assert.match(html, /data-value="tokens" aria-pressed="true"/)
+  assert.match(html, /data-value="memory" aria-pressed="false"/)
+  assert.match(html, /data-value="all" aria-pressed="true"/)
+})
+
+test('a row shows its live subagents and the tool it runs', () => {
+  const html = renderPanel(
+    snapshotOf([
+      row('t', {
+        subagents: [{ id: 'c#0', tool: 'task', label: 'Scout routes', startedAt: NOW - 5000 }],
+        tool: { name: 'task', at: NOW - 5000, running: true }
+      })
+    ]),
+    {},
+    { ...VIEW, expanded: new Set(['t']) },
+    NOW
+  )
+  assert.match(html, /class="tag sub">.*?1<\/span>/s)
+  assert.match(html, /Scout routes/)
+  assert.match(html, /task 5s/)
+})
+
+test('charts place each sample by its time, newest at the right edge, and round the scale up', () => {
+  const frame = { width: 100, height: 12, start: 0, end: 10 }
+  assert.equal(linePath([9, 10], [0, 10], { min: 0, max: 10 }, frame), 'M90 11 L100 1')
+  assert.equal(linePath([], [], { min: 0, max: 10 }, frame), '')
+  assert.equal(niceMax([0.3], 1), 1)
+  assert.equal(niceMax([130], 100), 150)
+  assert.deepEqual(fromZero([4.4], 1), { min: 0, max: 5 })
+})
+
+test('the chart range draws every sample up to 15 minutes and minute averages beyond', () => {
+  const minute = NOW - (NOW % 60_000)
+  const total: Track = {
+    recent: { at: [NOW - 15_000, NOW - 10_000, NOW - 5_000, NOW], cpu: [1, 2, 3, 4], memory: [1, 2, 3, 4] },
+    minutes: { at: [minute - 60_000, minute], cpu: [1, 3], memory: [1, 3] },
+    count: 4
+  }
+  const memoryLine = (range: ViewState['range']) => {
+    const html = renderPanel(snapshotOf([row('t')]), { [TOTAL_SERIES]: total }, { ...VIEW, range }, NOW)
+    const path = /class="card memory".*?<path class="line" d="([^"]*)"/s.exec(html)?.[1] ?? ''
+    return { html, points: path.split(/[ML]/).length - 1, lastX: path.split(' ').at(-2) }
+  }
+  assert.equal(memoryLine('15m').points, 4)
+  const hour = memoryLine('1h')
+  assert.equal(hour.points, 2)
+  assert.equal(hour.lastX, 'L160', 'the current minute reaches the right edge')
+  assert.match(memoryLine('3h').html, /data-action="range" data-value="3h" aria-pressed="true"/)
+})
+
+test('a memory chart frames the values, so a small change is visible but noise stays flat', () => {
+  const steady = around([4000, 4010, 4005], 100)
+  assert.ok(steady.min > 3900 && steady.max < 4110, 'zoomed in on the level')
+  assert.ok(steady.max - steady.min >= 100, 'never narrower than the minimum range')
+  const growing = around([1000, 3000], 100)
+  assert.deepEqual(growing, { min: 500, max: 3500 })
+  assert.ok(around([10], 100).min >= 0)
+})
+
+test('a status filter keeps only matching rows and marks its stat pressed', () => {
+  const rows = [row('busy'), row('needs', { state: 'blocked' }), row('old', { state: 'done', idle: true })]
+  const only = (filter: ViewState['filter']) => visibleRows(rows, { sort: 'memory', agentsOnly: true, filter }).map((r) => r.handle)
+  assert.deepEqual(only('working'), ['busy'])
+  assert.deepEqual(only('waiting'), ['needs'])
+  assert.deepEqual(only('idle'), ['old'])
+  const html = renderPanel(snapshotOf(rows), {}, { ...VIEW, filter: 'idle' }, NOW)
+  assert.match(html, /data-value="idle" aria-pressed="true"/)
+  assert.match(renderPanel(snapshotOf([row('busy')]), {}, { ...VIEW, filter: 'waiting' }, NOW), /No agent needs you right now/)
+})
+
+test('agents outside Orca are listed with where they run, and Quit asks first', () => {
+  const snapshot = {
+    ...snapshotOf([]),
+    strays: [{ pid: 702, agent: 'omp', host: 'tmux', startedAt: NOW - 22 * 86_400_000, cpu: 5, memory: 300 * 1024 ** 2, processes: 2 }]
+  }
+  const closed = renderPanel(snapshot, {}, VIEW, NOW)
+  assert.match(closed, /Outside Orca<\/span><span class="faint">1 agent · 300 MB/)
+  assert.ok(!closed.includes('data-action="quit"'), 'the list stays closed until opened')
+  const html = renderPanel(snapshot, {}, { ...VIEW, outsideOpen: true }, NOW)
+  assert.match(html, /omp <span class="faint">in tmux<\/span>/)
+  assert.match(html, /Running 22d/)
+  assert.match(html, /data-action="quit" data-value="702"[^>]*>Quit</)
+  assert.match(renderPanel(snapshot, {}, { ...VIEW, outsideOpen: true, confirming: quitKey(702) }, NOW), />Quit it\?</)
+  assert.ok(!renderPanel(snapshotOf([]), {}, VIEW, NOW).includes('Outside Orca'))
+})

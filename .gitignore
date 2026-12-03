@@ -1,0 +1,15 @@
+node_modules/
+.orca/
+
+# Local machine and editor files
+.DS_Store
+.vscode/
+.idea/
+*.log
+
+# Local secrets and scratch notes never belong in the repository
+.env
+.env.*
+*.local
+notes/
+scratch/

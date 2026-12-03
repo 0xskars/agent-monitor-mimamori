@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- The README image and the catalog screenshots, in the cover's style: three flat panel shots,
+     seigaiha (青海波) waves rising from the bottom, nothing else. make.sh replaces THEME with dark
+     or light, and WAVE_BASE and WAVE_INK with that theme's colors, because SVG pattern content does
+     not see CSS variables. The PNGs sit beside this file while it renders. -->
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; width: 1600px; height: 1000px; overflow: hidden; }
+  body { position: relative; }
+  body.dark { background: #0e0e10; }
+  body.light { background: #f4f1ea; }
+
+  .waves { position: absolute; inset: 0; -webkit-mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.7) 30%, transparent 68%); }
+  .dark .waves { opacity: 0.2; }
+  .light .waves { opacity: 0.17; }
+
+  .panels { position: absolute; inset: 64px 0 0; display: flex; justify-content: center; gap: 40px; }
+  .panel { width: 420px; height: 872px; border-radius: 14px; overflow: hidden; }
+  .dark .panel { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 34px 90px rgba(0, 0, 0, 0.6); }
+  .light .panel { box-shadow: 0 0 0 1px rgba(30, 25, 20, 0.1), 0 26px 70px rgba(40, 30, 20, 0.14); }
+  .panel img { display: block; width: 100%; }
+</style>
+</head>
+<body class="THEME">
+  <svg class="waves" width="1600" height="1000" aria-hidden="true">
+    <defs>
+      <!-- One seigaiha tile: each scale is a filled disc with rings; later rows cover earlier ones. -->
+      <g id="scale">
+        <circle r="40" fill="WAVE_BASE" />
+        <g fill="none" stroke="WAVE_INK" stroke-width="1.1">
+          <circle r="35" /><circle r="27" /><circle r="19" /><circle r="11" /><circle r="4" />
+        </g>
+      </g>
+      <pattern id="seigaiha" width="80" height="40" patternUnits="userSpaceOnUse" patternTransform="scale(1.8)">
+        <use href="#scale" x="40" y="-20" />
+        <use href="#scale" x="0" y="0" /><use href="#scale" x="80" y="0" />
+        <use href="#scale" x="40" y="20" />
+        <use href="#scale" x="0" y="40" /><use href="#scale" x="80" y="40" />
+      </pattern>
+    </defs>
+    <rect width="1600" height="1000" fill="url(#seigaiha)" />
+  </svg>
+  <div class="panels">
+    <div class="panel"><img src="list-THEME.png" alt="" /></div>
+    <div class="panel"><img src="details-THEME.png" alt="" /></div>
+    <div class="panel"><img src="outside-THEME.png" alt="" /></div>
+  </div>
+</body>
+</html>

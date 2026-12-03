@@ -1,0 +1,51 @@
+<!-- The plugin icon (images/icon.png): one scale of seigaiha (青海波), the wave pattern, rising like
+     a radar over the horizon, its eye at the center. The rings take the panel's chart colors: CPU
+     teal, memory periwinkle, and gray. Glossy black tile, glowing rings, a reflection on the water.
+     make.sh renders it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2d33" /><stop offset="0.55" stop-color="#111114" /><stop offset="1" stop-color="#07070a" />
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.85" /><stop offset="0.25" stop-color="#fff" stop-opacity="0.12" />
+      <stop offset="0.8" stop-color="#fff" stop-opacity="0.05" /><stop offset="1" stop-color="#fff" stop-opacity="0.35" />
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.16" /><stop offset="0.55" stop-color="#fff" stop-opacity="0.06" /><stop offset="1" stop-color="#fff" stop-opacity="0.02" />
+    </linearGradient>
+    <linearGradient id="bounce" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.1" /><stop offset="1" stop-color="#fff" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.22" /><stop offset="1" stop-color="#fff" stop-opacity="0" />
+    </linearGradient>
+    <mask id="water"><rect x="100" y="660" width="824" height="200" fill="url(#fade)" /></mask>
+    <clipPath id="tileclip"><rect x="100" y="100" width="824" height="824" rx="185" /></clipPath>
+    <clipPath id="above"><rect x="100" y="100" width="824" height="560" /></clipPath>
+    <filter id="neon" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14" />
+    </filter>
+    <g id="arcs" fill="none" stroke="#3dd6c3" stroke-width="40">
+      <circle cx="512" cy="660" r="320" />
+      <circle cx="512" cy="660" r="240" stroke="#8b98ff" />
+      <circle cx="512" cy="660" r="160" stroke="#6b6e76" />
+    </g>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)" />
+  <g clip-path="url(#tileclip)">
+    <!-- reflection on the water below the horizon -->
+    <g mask="url(#water)"><use href="#arcs" transform="matrix(1 0 0 -0.42 0 937.2)" /></g>
+    <!-- glow, then the crisp rings -->
+    <g filter="url(#neon)" opacity="0.7"><g clip-path="url(#above)"><use href="#arcs" /></g></g>
+    <g clip-path="url(#above)"><use href="#arcs" /></g>
+    <line x1="192" y1="660" x2="832" y2="660" stroke="#f1eee8" stroke-width="40" stroke-linecap="round" />
+    <circle cx="512" cy="660" r="70" fill="#f1eee8" filter="url(#neon)" opacity="0.5" />
+    <circle cx="512" cy="660" r="70" fill="#f1eee8" />
+    <!-- glass: a bright sheen with a crisp lower edge over the top, and light bounced back along
+         the bottom -->
+    <path d="M100 100 H924 V340 C720 430 340 410 100 500 Z" fill="url(#sheen)" />
+    <rect x="100" y="800" width="824" height="124" fill="url(#bounce)" />
+  </g>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#rim)" stroke-width="3" />
+</svg>

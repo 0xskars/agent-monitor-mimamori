@@ -1,0 +1,94 @@
+name: Orca update
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orca-update
+
+jobs:
+  update:
+    name: Check the latest Orca
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Find the latest Orca release
+        id: latest
+        run: |
+          current="$(jq -r .version .github/orca.json)"
+          release="$(gh api repos/stablyai/orca/releases/latest)"
+          version="$(jq -r '.tag_name | ltrimstr("v")' <<<"$release")"
+          sha256="$(jq -r --arg n "orca-ide_${version}_amd64.deb" '.assets[] | select(.name == $n) | .digest | ltrimstr("sha256:")' <<<"$release")"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$version" = "$current" ]; then
+            echo "Orca $current is still the latest"
+            exit 0
+          fi
+          if [ -z "$sha256" ]; then
+            echo "::error::Orca $version has no checksum for its Linux package"
+            exit 1
+          fi
+          jq --arg v "$version" --arg s "$sha256" '.version = $v | .sha256 = $s' .github/orca.json > orca.json.new
+          mv orca.json.new .github/orca.json
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install the new Orca CLI
+        if: steps.latest.outputs.changed == 'true'
+        run: .github/scripts/setup-orca.sh
+
+      - name: Check against the new Orca
+        id: check
+        if: steps.latest.outputs.changed == 'true'
+        continue-on-error: true
+        run: .github/scripts/check.sh
+
+      - name: Open a pull request
+        if: steps.latest.outputs.changed == 'true' && steps.check.outcome == 'success'
+        env:
+          VERSION: ${{ steps.latest.outputs.version }}
+          CURRENT: ${{ steps.latest.outputs.current }}
+        run: |
+          branch="orca-$VERSION"
+          if gh pr list --head "$branch" --state open --json number --jq 'length' | grep -qv '^0$'; then
+            echo "A pull request for Orca $VERSION is already open"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git add .github/orca.json
+          git commit -m "ci: check against Orca $VERSION"
+          git push --force origin "$branch"
+          gh pr create --head "$branch" --title "ci: check against Orca $VERSION" \
+            --body "Every check passes against Orca $VERSION (was $CURRENT). Merging moves CI to it."
+
+      - name: Open an issue when checks fail
+        if: steps.latest.outputs.changed == 'true' && steps.check.outcome == 'failure'
+        env:
+          VERSION: ${{ steps.latest.outputs.version }}
+        run: |
+          title="Checks fail against Orca $VERSION"
+          if gh issue list --state open --search "\"$title\" in:title" --json number --jq 'length' | grep -qv '^0$'; then
+            echo "An issue for Orca $VERSION is already open"
+            exit 0
+          fi
+          gh issue create --title "$title" \
+            --body "The weekly check found Orca $VERSION and at least one check fails against it. See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."

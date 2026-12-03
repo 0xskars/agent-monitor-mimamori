@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-03
+
+### Added
+
+- A sidebar panel with every Orca terminal: agent status and how long it has been in it, workspace, agent, dispatched task, RAM and CPU (as a share of the whole machine), tokens and messages, session age, last output and the busiest processes under it.
+- Memory and CPU charts for all terminals, a CPU sparkline per session, and a memory chart in each session's details, over the last 5 minutes, 15 minutes, hour or 3 hours.
+- Sort by RAM, CPU, tokens, age or status; show agents only or every terminal; filter to working, needing you or idle from the summary line.
+- Live subagents and the running tool, from Orca's tool hooks, for agents whose tool calls Orca reports (Claude Code today).
+- **Close session** and **Close idle**, each after two separate presses, in the background with the `orca` CLI or, with **How to close a session** set to `focus`, through Orca's plugin API.
+- **Outside Orca**: agent CLIs running in other terminal apps or left behind, with where they run, how long, RAM and CPU, and **Quit** (`SIGTERM`, after two presses).
+- A status bar item with working agents and their RAM, and notifications when a session crosses a RAM limit or waits for you too long.
+- Settings: sample interval, close method, idle time, RAM and waiting alerts, agents outside Orca.
+- A plugin icon and a matching sidebar icon.

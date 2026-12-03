@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- The catalog cover, 1600×1000. Kept quiet: ink black, paper white and one accent, the panel's
+     CPU teal. Seigaiha waves rise from the bottom, and an ensō, brushed once, watches the panel.
+     make.sh renders it with the dark details shot beside it. -->
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; width: 1600px; height: 1000px; overflow: hidden; }
+  body {
+    position: relative; background: #0e0e10; color: #f1eee8;
+    font-family: -apple-system, "SF Pro Display", system-ui, sans-serif;
+  }
+
+  .text { position: absolute; left: 120px; top: 300px; width: 680px; }
+  .kicker { font-size: 21px; font-weight: 700; letter-spacing: 0.32em; color: #3dd6c3; text-transform: uppercase; margin-bottom: 22px; }
+  h1 { font-size: 150px; line-height: 0.95; letter-spacing: -0.045em; margin: 0 0 22px; font-weight: 800; }
+  .reading { font-family: "Hiragino Mincho ProN", serif; font-size: 42px; color: #b9b6b0; margin-bottom: 40px; letter-spacing: 0.04em; }
+  .reading span { color: #807d78; font-family: -apple-system, system-ui, sans-serif; font-size: 28px; letter-spacing: 0; margin-left: 12px; }
+  p { font-size: 31px; line-height: 1.32; color: #9a9792; margin: 0; letter-spacing: -0.01em; }
+  p b { color: #f1eee8; font-weight: 600; }
+
+  .waves { position: absolute; inset: 0; opacity: 0.2; -webkit-mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.7) 30%, transparent 68%); }
+  .enso { position: absolute; left: 0; top: 0; }
+
+  .panel {
+    position: absolute; left: 1040px; top: 106px; width: 410px; height: 790px;
+    border-radius: 14px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 40px 100px rgba(0, 0, 0, 0.6);
+  }
+  .panel img { display: block; width: 100%; }
+</style>
+</head>
+<body>
+  <svg class="waves" width="1600" height="1000" aria-hidden="true">
+    <defs>
+      <!-- One seigaiha tile: each scale is a filled disc with rings; later rows cover earlier ones. -->
+      <g id="scale">
+        <circle r="40" fill="#0e0e10" />
+        <g fill="none" stroke="#f1eee8" stroke-width="1.1">
+          <circle r="35" /><circle r="27" /><circle r="19" /><circle r="11" /><circle r="4" />
+        </g>
+      </g>
+      <pattern id="seigaiha" width="80" height="40" patternUnits="userSpaceOnUse" patternTransform="scale(1.8)">
+        <use href="#scale" x="40" y="-20" />
+        <use href="#scale" x="0" y="0" /><use href="#scale" x="80" y="0" />
+        <use href="#scale" x="40" y="20" />
+        <use href="#scale" x="0" y="40" /><use href="#scale" x="80" y="40" />
+      </pattern>
+    </defs>
+    <rect width="1600" height="1000" fill="url(#seigaiha)" />
+  </svg>
+
+  <!-- An ensō, the circle of Zen ink painting, brushed in one stroke and left open at the top. -->
+  <svg class="enso" width="1600" height="1000" aria-hidden="true">
+    <defs>
+      <filter id="brush" x="-20%" y="-20%" width="140%" height="140%">
+        <feTurbulence type="fractalNoise" baseFrequency="0.018" numOctaves="2" seed="7" result="noise" />
+        <feDisplacementMap in="SourceGraphic" in2="noise" scale="7" />
+      </filter>
+    </defs>
+    <circle cx="1240" cy="500" r="338" filter="url(#brush)" fill="none" stroke="#3dd6c3" stroke-width="22"
+      stroke-linecap="round" stroke-dasharray="1895 230" transform="rotate(-58 1240 500)" />
+  </svg>
+
+  <div class="text">
+    <div class="kicker">Agent Monitor for Orca</div>
+    <h1>Mimamori</h1>
+    <div class="reading">みまもり<span>to watch over, with care</span></div>
+    <p>Know what <b>every agent</b> is doing,<br />and what it <b>costs your machine</b>.</p>
+  </div>
+
+  <div class="panel"><img src="details-dark.png" alt="" /></div>
+</body>
+</html>

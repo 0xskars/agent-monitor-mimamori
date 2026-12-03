@@ -1,0 +1,470 @@
+// Joins what Orca's plugin API, its CLI and `ps` report into one row per terminal. Pure: the
+// worker does the reading.
+import type { AgentActivity } from './activity'
+import { formatBytes, formatDuration } from './format'
+import type { AgentState, CloseMethod, ProcessInfo, PulseRow, PulseSnapshot, PulseTotals, Stray } from './protocol'
+
+// ---- Orca's resource sweep: `orca diagnostics memory --json` ----
+
+export type Usage = { pid: number; cpu: number; memory: number }
+
+/** Per pty id, the same numbers Orca's Resource Usage popover shows. */
+export type Sweep = { app: { cpu: number; memory: number } | null; ptys: Map<string, Usage> }
+
+export function parseSweep(output: unknown): Sweep {
+  const result = field(output, 'result')
+  const app = field(result, 'app')
+  const ptys = new Map<string, Usage>()
+  for (const worktree of list(field(result, 'worktrees'))) {
+    for (const session of list(field(worktree, 'sessions'))) {
+      const id = field(session, 'sessionId')
+      const pid = field(session, 'pid')
+      if (typeof id !== 'string' || typeof pid !== 'number') continue
+      ptys.set(id, { pid, cpu: number(field(session, 'cpu')), memory: number(field(session, 'memory')) })
+    }
+  }
+  const appCpu = field(app, 'cpu')
+  const appMemory = field(app, 'memory')
+  return {
+    app: typeof appCpu === 'number' && typeof appMemory === 'number' ? { cpu: appCpu, memory: appMemory } : null,
+    ptys
+  }
+}
+
+// ---- `orca terminal list --json` ----
+
+export type CliTerminal = { ptyId: string | null; lastOutputAt: number | null; agent: string | null }
+
+/** Per terminal handle (`term_…`, the id the plugin API names terminals by). */
+export function parseTerminals(output: unknown): Map<string, CliTerminal> {
+  const terminals = new Map<string, CliTerminal>()
+  for (const terminal of list(field(field(output, 'result'), 'terminals'))) {
+    const handle = field(terminal, 'handle')
+    if (typeof handle !== 'string') continue
+    const ptyId = field(terminal, 'ptyId')
+    const lastOutputAt = field(terminal, 'lastOutputAt')
+    const agent = field(terminal, 'agentIdentity')
+    terminals.set(handle, {
+      ptyId: typeof ptyId === 'string' ? ptyId : null,
+      lastOutputAt: typeof lastOutputAt === 'number' ? lastOutputAt : null,
+      agent: typeof agent === 'string' && agent ? agent : null
+    })
+  }
+  return terminals
+}
+
+// ---- `ps -A -o pid=,ppid=,rss=,%cpu=,etime=,comm=` ----
+
+export const PS_FORMAT = 'pid=,ppid=,rss=,%cpu=,etime=,comm='
+
+export type Proc = { pid: number; ppid: number; memory: number; cpu: number; elapsedMs: number; name: string }
+
+export function parsePs(output: string): Proc[] {
+  const procs: Proc[] = []
+  for (const line of output.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s+((?:\d+-)?(?:\d+:)?\d+:\d+)\s+(.+?)\s*$/.exec(line)
+    if (!match) continue
+    const command = match[6]
+    procs.push({
+      pid: Number(match[1]),
+      ppid: Number(match[2]),
+      memory: Number(match[3]) * 1024,
+      cpu: Number(match[4]),
+      elapsedMs: parseElapsed(match[5]),
+      name: command.slice(command.lastIndexOf('/') + 1)
+    })
+  }
+  return procs
+}
+
+/** `ps` elapsed time: `mm:ss`, `hh:mm:ss` or `dd-hh:mm:ss`. */
+export function parseElapsed(text: string): number {
+  const [days, clock] = text.includes('-') ? text.split('-') : ['0', text]
+  const parts = clock.split(':').map(Number)
+  while (parts.length < 3) parts.unshift(0)
+  const [hours, minutes, seconds] = parts
+  return (((Number(days) * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000
+}
+
+/** Login shells: never the process doing the work, nor the app hosting it. */
+const SHELLS: Record<string, true> = { login: true, sh: true, bash: true, zsh: true, fish: true, nu: true, dash: true }
+const TOP_PROCESSES = 3
+
+export type ProcessTree = { count: number; top: ProcessInfo[]; cpu: number; memory: number }
+
+/** Everything under `root`, its busiest non-shell processes, and what they use together. */
+export function processTree(children: Map<number, Proc[]>, root: number): ProcessTree {
+  const found: Proc[] = []
+  const queue = [root]
+  for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+    for (const child of children.get(next) ?? []) {
+      found.push(child)
+      queue.push(child.pid)
+    }
+  }
+  const top = found
+    .filter((proc) => SHELLS[proc.name.replace(/^-/, '')] !== true)
+    .sort((a, b) => b.cpu - a.cpu || b.memory - a.memory)
+    .slice(0, TOP_PROCESSES)
+    .map(({ pid, name, cpu, memory }) => ({ pid, name, cpu, memory }))
+  return {
+    count: found.length,
+    top,
+    cpu: found.reduce((sum, proc) => sum + proc.cpu, 0),
+    memory: found.reduce((sum, proc) => sum + proc.memory, 0)
+  }
+}
+
+export function childrenByParent(procs: readonly Proc[]): Map<number, Proc[]> {
+  const children = new Map<number, Proc[]>()
+  for (const proc of procs) {
+    const siblings = children.get(proc.ppid)
+    if (siblings) siblings.push(proc)
+    else children.set(proc.ppid, [proc])
+  }
+  return children
+}
+
+// ---- Agents running outside Orca ----
+
+/** Agent CLIs that run as a process of their own name. Node-based CLIs show up as `node` and
+ *  cannot be told apart, so they are not listed. */
+const AGENT_COMMANDS: Record<string, true> = {
+  omp: true,
+  claude: true,
+  codex: true,
+  opencode: true,
+  'cursor-agent': true,
+  droid: true,
+  amp: true,
+  goose: true,
+  crush: true,
+  kimi: true,
+  aider: true
+}
+
+export function isAgentCommand(name: string): boolean {
+  return AGENT_COMMANDS[name] === true
+}
+
+/** Agent processes outside Orca: not under any of `inside` (Orca itself and its terminals), and not
+ *  started by another agent. `host` is the app they run in (a terminal or multiplexer), or null when
+ *  nothing hosts them any more. */
+export function findStrays(procs: readonly Proc[], children: Map<number, Proc[]>, inside: readonly number[], now: number): Stray[] {
+  const byPid = new Map<number, Proc>()
+  for (const proc of procs) byPid.set(proc.pid, proc)
+  const excluded = new Set<number>()
+  const queue = inside.slice()
+  for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+    if (excluded.has(next)) continue
+    excluded.add(next)
+    for (const child of children.get(next) ?? []) queue.push(child.pid)
+  }
+  const strays: Stray[] = []
+  for (const proc of procs) {
+    if (!isAgentCommand(proc.name) || excluded.has(proc.pid)) continue
+    let host: string | null = null
+    let nested = false
+    for (let parent = byPid.get(proc.ppid); parent && parent.pid > 1; parent = byPid.get(parent.ppid)) {
+      if (isAgentCommand(parent.name)) nested = true
+      if (!host && SHELLS[parent.name.replace(/^-/, '')] !== true) host = parent.name
+    }
+    if (nested) continue
+    const tree = processTree(children, proc.pid)
+    strays.push({
+      pid: proc.pid,
+      agent: proc.name,
+      host,
+      startedAt: now - proc.elapsedMs,
+      cpu: proc.cpu + tree.cpu,
+      memory: proc.memory + tree.memory,
+      processes: tree.count + 1
+    })
+  }
+  return strays.sort((a, b) => b.memory - a.memory)
+}
+
+/** `ps -o pid=,args= -p …`: each process's full command line. */
+export function parseArgs(output: string): Map<number, string> {
+  const args = new Map<number, string>()
+  for (const line of output.split('\n')) {
+    const match = /^\s*(\d+)\s+(.*?)\s*$/.exec(line)
+    if (match) args.set(Number(match[1]), match[2])
+  }
+  return args
+}
+
+/** An agent's own background helper rather than a session, such as omp's
+ *  `omp __omp_worker_daemon_broker`: CLIs name internal modes with a leading `__`. */
+export function isHelperProcess(commandLine: string): boolean {
+  return /\s__\w/.test(commandLine)
+}
+
+/** Orca's own process trees: the app the worker runs in, and Orca's detached hosts such as
+ *  `Orca Agents`, which own the terminals. Agents under them are Orca's, measured or not. */
+export function orcaRoots(procs: readonly Proc[], workerPid: number): number[] {
+  const byPid = new Map<number, Proc>()
+  for (const proc of procs) byPid.set(proc.pid, proc)
+  let app = byPid.get(workerPid)
+  while (app && app.ppid > 1 && byPid.has(app.ppid)) app = byPid.get(app.ppid)
+  const hosts = procs.filter((proc) => proc.ppid <= 1 && /^orca\b/i.test(proc.name)).map((proc) => proc.pid)
+  return [...new Set(app ? [app.pid, ...hosts] : hosts)]
+}
+
+// ---- Plugin API reads ----
+
+export type HostAgent = {
+  terminalId: string | null
+  title: string | null
+  agent: string | null
+  state: AgentState
+  stateStartedAt: number
+  sessionId?: string | null
+  task?: { title: string } | null
+}
+
+export type WorkspaceView = { name: string; agents: HostAgent[]; terminals: { id: string; title?: string }[] }
+
+export type SessionInfo = { createdAt: number | null; tokens: number; messages: number }
+
+export type RowInput = {
+  now: number
+  idleMs: number
+  workspaces: WorkspaceView[]
+  terminals: Map<string, CliTerminal> | null
+  sweep: Sweep | null
+  children: Map<number, Proc[]> | null
+  sessions: Map<string, SessionInfo>
+  activity: (handle: string) => AgentActivity | undefined
+}
+
+export function buildRows(input: RowInput): PulseRow[] {
+  const rows: PulseRow[] = []
+  const seen = new Set<string>()
+  for (const workspace of input.workspaces) {
+    const agents = new Map<string, HostAgent>()
+    for (const agent of workspace.agents) if (agent.terminalId) agents.set(agent.terminalId, agent)
+    // terminal.list stops at 50 a workspace; agents past it still get a row.
+    const handles = new Map<string, string | undefined>()
+    for (const terminal of workspace.terminals) handles.set(terminal.id, terminal.title)
+    for (const handle of agents.keys()) if (!handles.has(handle)) handles.set(handle, undefined)
+    for (const [handle, terminalTitle] of handles) {
+      if (seen.has(handle)) continue
+      seen.add(handle)
+      rows.push(buildRow(input, handle, workspace.name, terminalTitle, agents.get(handle)))
+    }
+  }
+  return rows
+}
+
+function buildRow(
+  input: RowInput,
+  handle: string,
+  workspace: string,
+  terminalTitle: string | undefined,
+  agent: HostAgent | undefined
+): PulseRow {
+  const cli = input.terminals?.get(handle)
+  const usage = cli?.ptyId ? input.sweep?.ptys.get(cli.ptyId) : undefined
+  const tree = usage && input.children ? processTree(input.children, usage.pid) : null
+  const session = agent?.sessionId ? input.sessions.get(agent.sessionId) : undefined
+  const activity = input.activity(handle)
+  const state = agent?.state ?? null
+  const stateSince = agent?.stateStartedAt ?? null
+  const lastOutputAt = cli?.lastOutputAt ?? null
+  const quietSince = Math.max(lastOutputAt ?? 0, stateSince ?? 0)
+  return {
+    handle,
+    title: cleanTitle(agent?.title ?? terminalTitle ?? handle, workspace),
+    workspace,
+    agent: agent?.agent ?? cli?.agent ?? null,
+    state,
+    stateSince,
+    task: agent?.task?.title ?? null,
+    sessionId: agent?.sessionId ?? null,
+    sessionStartedAt: session?.createdAt ?? null,
+    tokens: session?.tokens ?? null,
+    messages: session?.messages ?? null,
+    lastOutputAt,
+    pid: usage?.pid ?? null,
+    cpu: usage?.cpu ?? null,
+    memory: usage?.memory ?? null,
+    processes: tree?.count ?? 0,
+    top: tree?.top ?? [],
+    subagents: activity?.subagents.slice() ?? [],
+    tool: activity?.tool ? { ...activity.tool } : null,
+    toolCalls: activity?.toolCalls ?? 0,
+    idle: state === 'done' && quietSince > 0 && input.now - quietSince >= input.idleMs
+  }
+}
+
+/** Agent CLIs prefix their titles with a glyph or spinner and may end them with the folder:
+ *  `π - 🌱 SEED: Draft … - Workspaces` in workspace `Workspaces workspace` keeps `🌱 SEED: Draft …`. */
+export function cleanTitle(title: string, workspace: string): string {
+  const bare = title.replace(/^(?:[π✳\u2800-\u28FF]\s*)+(?:[-–>]\s+)?/u, '').trim() || title
+  // The last " - " splits off the folder, which may itself hold hyphens (`todo-kanso`).
+  const split = /^(.+) [-–] (.+)$/u.exec(bare)
+  return split && workspace.toLowerCase().startsWith(split[2].trim().toLowerCase())
+    ? split[1].trim()
+    : bare
+}
+
+export function totalsOf(rows: readonly PulseRow[]): PulseTotals {
+  const totals: PulseTotals = { agents: 0, working: 0, waiting: 0, idle: 0, subagents: 0, cpu: 0, memory: 0 }
+  for (const row of rows) {
+    if (row.state !== null) totals.agents++
+    if (row.state === 'working') totals.working++
+    if (row.state === 'blocked' || row.state === 'waiting') totals.waiting++
+    if (row.idle) totals.idle++
+    totals.subagents += row.subagents.length
+    totals.cpu += row.cpu ?? 0
+    totals.memory += row.memory ?? 0
+  }
+  return totals
+}
+
+/** An `agent.status.changed` event, applied between samples. */
+export function applyStatus(
+  snapshot: PulseSnapshot,
+  event: { terminalId?: string; state: AgentState; receivedAt: number; title?: string }
+): PulseSnapshot | null {
+  const index = snapshot.rows.findIndex((row) => row.handle === event.terminalId)
+  if (index < 0) return null
+  const previous = snapshot.rows[index]
+  const row: PulseRow = {
+    ...previous,
+    state: event.state,
+    stateSince: previous.state === event.state ? previous.stateSince : event.receivedAt,
+    title: event.title ? cleanTitle(event.title, previous.workspace) : previous.title,
+    idle: event.state === 'done' && previous.idle
+  }
+  if (event.state === 'done') {
+    row.subagents = []
+    if (row.tool) row.tool = { ...row.tool, running: false }
+  }
+  const rows = snapshot.rows.slice()
+  rows[index] = row
+  return { ...snapshot, rows, totals: totalsOf(rows) }
+}
+
+// ---- Settings ----
+
+export type PulseSettings = {
+  sampleMs: number
+  closeMethod: CloseMethod
+  idleMs: number
+  memoryAlertBytes: number
+  waitingAlertMs: number
+  showStrays: boolean
+}
+
+const HOUR = 3_600_000
+const MINUTE = 60_000
+
+export function readSettings(values: Record<string, unknown>): PulseSettings {
+  return {
+    sampleMs: clamp(values['sample.seconds'], 2, 60, 5) * 1000,
+    closeMethod: values['close.method'] === 'focus' ? 'focus' : 'cli',
+    idleMs: clamp(values['idle.hours'], 0.25, 720, 2) * HOUR,
+    memoryAlertBytes: clamp(values['alert.memoryMB'], 0, 262_144, 2048) * 1024 * 1024,
+    waitingAlertMs: clamp(values['alert.blockedMinutes'], 0, 1440, 10) * MINUTE,
+    showStrays: values['outside.enabled'] !== false
+  }
+}
+
+function clamp(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback
+}
+
+// ---- Alerts and the status bar ----
+
+export type Alert = { title: string; body: string }
+
+/** What has been announced: a terminal over the RAM limit, a waiting episode by its start. */
+export type AlertMemory = { memory: Set<string>; waiting: Set<string> }
+
+/** New alerts since the last sample. Memory re-arms once it falls below 90% of the limit. */
+export function alertsFor(
+  rows: readonly PulseRow[],
+  settings: PulseSettings,
+  now: number,
+  seen: AlertMemory
+): Alert[] {
+  const alerts: Alert[] = []
+  const memoryLive = new Set<string>()
+  const waitingLive = new Set<string>()
+  for (const row of rows) {
+    const limit = settings.memoryAlertBytes
+    if (limit > 0 && row.memory !== null) {
+      if (row.memory > limit) {
+        memoryLive.add(row.handle)
+        if (!seen.memory.has(row.handle)) {
+          alerts.push({ title: `${row.title} uses ${formatBytes(row.memory)}`, body: `${row.workspace} · over ${formatBytes(limit)}` })
+        }
+      } else if (row.memory >= limit * 0.9 && seen.memory.has(row.handle)) {
+        memoryLive.add(row.handle)
+      }
+    }
+    const waiting = row.state === 'blocked' || row.state === 'waiting'
+    if (settings.waitingAlertMs > 0 && waiting && row.stateSince !== null) {
+      const key = `${row.handle}@${row.stateSince}`
+      const waited = now - row.stateSince
+      if (waited >= settings.waitingAlertMs) {
+        waitingLive.add(key)
+        if (!seen.waiting.has(key)) {
+          alerts.push({ title: `${row.title} is waiting for you`, body: `${row.workspace} · ${formatDuration(waited)}` })
+        }
+      }
+    }
+  }
+  seen.memory = memoryLive
+  seen.waiting = waitingLive
+  return alerts
+}
+
+export type StatusBarState = { text: string; tone: 'neutral' | 'accent' | 'warning' | 'danger'; tooltip: string }
+
+export function statusBarFor(snapshot: PulseSnapshot, settings: PulseSettings): StatusBarState {
+  const { totals } = snapshot
+  const overLimit = settings.memoryAlertBytes > 0 && snapshot.rows.some((row) => (row.memory ?? 0) > settings.memoryAlertBytes)
+  const tone = overLimit ? 'danger' : totals.waiting > 0 ? 'warning' : totals.working > 0 ? 'accent' : 'neutral'
+  const text = snapshot.error === null
+    ? `${totals.working}/${totals.agents} · ${formatBytes(totals.memory)}`
+    : `${totals.working}/${totals.agents} agents`
+  const heaviest = snapshot.rows
+    .filter((row) => row.memory !== null)
+    .sort((a, b) => (b.memory ?? 0) - (a.memory ?? 0))
+    .slice(0, 3)
+    .map((row) => `${row.title}: ${formatBytes(row.memory ?? 0)}`)
+  const lines = [
+    `${totals.working} working, ${totals.waiting} waiting, ${totals.idle} idle of ${totals.agents} agents`,
+    ...(totals.subagents > 0 ? [`${totals.subagents} subagents running`] : []),
+    ...heaviest,
+    ...(snapshot.strays.length > 0
+      ? [`${snapshot.strays.length} agent${snapshot.strays.length === 1 ? '' : 's'} outside Orca: ${formatBytes(snapshot.strays.reduce((sum, stray) => sum + stray.memory, 0))}`]
+      : []),
+    ...(snapshot.error ? [snapshot.error] : [])
+  ]
+  return { text, tone, tooltip: lines.join('\n') }
+}
+
+// ---- JSON helpers ----
+
+/** The orca CLI's `--json` envelope: null when `ok`, else its error message. */
+export function cliFailure(output: unknown): string | null {
+  if (field(output, 'ok') === true) return null
+  const reason = field(field(output, 'error'), 'message')
+  return typeof reason === 'string' ? reason : 'orca answered without ok'
+}
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === 'object' && value !== null && Object.hasOwn(value, key) ? Reflect.get(value, key) : undefined
+}
+
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+function number(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
