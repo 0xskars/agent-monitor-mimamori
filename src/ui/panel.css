@@ -312,6 +312,55 @@ button.stat:disabled {
   margin-left: auto;
 }
 
+/* ---- Settings ---- */
+
+.icon-button.on {
+  background: var(--wash-strong);
+  color: var(--fg);
+}
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setting-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Label on the left and choices on the right; a narrow panel puts the choices below. */
+.setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.setting-text {
+  display: flex;
+  flex: 1 1 160px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setting-text span:first-child {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.setting-text .faint {
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 /* ---- Outside Orca ---- */
 
 .outside {

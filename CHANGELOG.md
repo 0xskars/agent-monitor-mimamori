@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Settings inside the panel: a sliders button at the top opens every setting with a few common choices, saved as you press, so alerts can be changed or turned off without leaving the panel.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added

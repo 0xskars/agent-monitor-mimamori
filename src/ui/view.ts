@@ -36,6 +36,98 @@ export type StatusFilter = 'working' | 'waiting' | 'idle'
 
 export const FILTERS: readonly StatusFilter[] = ['working', 'waiting', 'idle']
 
+type SettingValue = number | string | boolean
+
+/** The plugin's settings as the panel offers them: a few common choices each, so no typing. The same
+ *  keys stay editable in Orca's Settings → Plugins, where any value in range is allowed. */
+export const SETTINGS: readonly {
+  key: string
+  label: string
+  hint: string
+  fallback: SettingValue
+  /** How a value outside the choices reads, after its number. */
+  unit: string
+  choices: readonly { value: SettingValue; label: string }[]
+}[] = [
+  {
+    key: 'alert.memoryMB',
+    label: 'Alert above RAM',
+    hint: 'One notification when a session goes over it.',
+    fallback: 2048,
+    unit: ' MB',
+    choices: [
+      { value: 0, label: 'Off' },
+      { value: 1024, label: '1 GB' },
+      { value: 2048, label: '2 GB' },
+      { value: 4096, label: '4 GB' },
+      { value: 8192, label: '8 GB' }
+    ]
+  },
+  {
+    key: 'alert.blockedMinutes',
+    label: 'Alert when waiting',
+    hint: 'One notification when an agent has waited for you this long.',
+    fallback: 10,
+    unit: 'm',
+    choices: [
+      { value: 0, label: 'Off' },
+      { value: 5, label: '5m' },
+      { value: 10, label: '10m' },
+      { value: 30, label: '30m' },
+      { value: 60, label: '1h' }
+    ]
+  },
+  {
+    key: 'idle.hours',
+    label: 'Idle after',
+    hint: 'A done agent that printed nothing this long counts as idle.',
+    fallback: 2,
+    unit: 'h',
+    choices: [
+      { value: 0.5, label: '30m' },
+      { value: 1, label: '1h' },
+      { value: 2, label: '2h' },
+      { value: 6, label: '6h' },
+      { value: 24, label: '24h' }
+    ]
+  },
+  {
+    key: 'sample.seconds',
+    label: 'Sample every',
+    hint: 'How often RAM and CPU are read.',
+    fallback: 5,
+    unit: 's',
+    choices: [
+      { value: 2, label: '2s' },
+      { value: 5, label: '5s' },
+      { value: 10, label: '10s' },
+      { value: 30, label: '30s' }
+    ]
+  },
+  {
+    key: 'close.method',
+    label: 'Close a session',
+    hint: 'In the background with the orca CLI, or show it in Orca first.',
+    fallback: 'cli',
+    unit: '',
+    choices: [
+      { value: 'cli', label: 'Background' },
+      { value: 'focus', label: 'Show first' }
+    ]
+  },
+  {
+    key: 'outside.enabled',
+    label: 'Agents outside Orca',
+    hint: 'Agent CLIs in other terminal apps or left behind.',
+    fallback: true,
+    unit: '',
+    choices: [
+      { value: true, label: 'Show' },
+      { value: false, label: 'Hide' }
+    ]
+  }
+]
+
 export type ViewState = {
   sort: SortKey
   agentsOnly: boolean
@@ -49,6 +141,8 @@ export type ViewState = {
   outsideOpen: boolean
   /** How far back the charts reach. */
   range: RangeKey
+  /** The plugin's settings while the settings view is open, else null. */
+  settings: Readonly<Record<string, unknown>> | null
 }
 
 const STATE_LABEL: Record<string, string> = {
@@ -96,8 +190,12 @@ function machineCpu(cpu: number, cores: number): number {
 }
 
 export function renderPanel(snapshot: PulseSnapshot | null, history: PulseHistory, view: ViewState, now: number): string {
+  if (view.settings) {
+    const notice = view.notice ? `<p class="notice ${view.notice.tone}" role="status">${escape(view.notice.text)}</p>` : ''
+    return `${header(snapshot, view, now)}${notice}${settingsView(view)}`
+  }
   if (!snapshot) {
-    return `${header(null, null, now)}<div class="empty"><span class="spinner" aria-hidden="true"></span><p>Measuring your agents…</p></div>`
+    return `${header(null, view, now)}<div class="empty"><span class="spinner" aria-hidden="true"></span><p>Measuring your agents…</p></div>`
   }
   const rows = visibleRows(snapshot.rows, view)
   const idle = snapshot.rows.filter((row) => row.idle && !view.closing.has(row.handle)).length
@@ -108,7 +206,7 @@ export function renderPanel(snapshot: PulseSnapshot | null, history: PulseHistor
       ? 'No agents right now. Show all terminals to see the rest.'
       : 'No terminals open in Orca.'
   return [
-    header(snapshot, view.range, now),
+    header(snapshot, view, now),
     snapshot.error ? `<p class="notice warning" role="status">${escape(snapshot.error)}</p>` : '',
     charts(snapshot, history[TOTAL_SERIES], view.range),
     summary(snapshot, view, idle),
@@ -141,21 +239,49 @@ export function visibleRows(rows: readonly PulseRow[], view: Pick<ViewState, 'so
   return shown.sort(compare[view.sort])
 }
 
-/** The title, when it last sampled, and the chart range beside Sample now once there is a sample. */
-function header(snapshot: PulseSnapshot | null, range: RangeKey | null, now: number): string {
-  const sampled = snapshot ? `Updated ${formatDuration(now - snapshot.at)} ago` : 'Starting'
-  const ranges = range
+/** The title, when it last sampled, the chart range and Sample now, and the settings button. */
+function header(snapshot: PulseSnapshot | null, view: ViewState, now: number): string {
+  const open = view.settings !== null
+  const sampled = open ? 'Settings' : snapshot ? `Updated ${formatDuration(now - snapshot.at)} ago` : 'Starting'
+  const ranges = snapshot && !open
     ? `<div class="segmented range" role="group" aria-label="Chart range">${RANGES.map(
-        (option) => `<button class="segment${option.key === range ? ' on' : ''}" data-action="range" data-value="${option.key}" aria-pressed="${option.key === range}">${option.label}</button>`
+        (option) => `<button class="segment${option.key === view.range ? ' on' : ''}" data-action="range" data-value="${option.key}" aria-pressed="${option.key === view.range}">${option.label}</button>`
       ).join('')}</div>`
     : ''
+  const sample = open ? '' : `<button class="icon-button" data-action="sample" aria-label="Sample now" title="Sample now">${ICON.refresh}</button>`
   return `<header class="head">
     <div class="head-text"><h1>Agent Monitor Mimamori</h1><span class="faint">${sampled}</span></div>
     <div class="head-actions">
-      ${ranges}
-      <button class="icon-button" data-action="sample" aria-label="Sample now" title="Sample now">${ICON.refresh}</button>
+      ${ranges}${sample}
+      <button class="icon-button${open ? ' on' : ''}" data-action="settings" aria-label="Settings" aria-pressed="${open}" title="Settings">${ICON.settings}</button>
     </div>
   </header>`
+}
+
+/** Each setting with its choices; a value set in Orca's Settings that is not one of them shows as one
+ *  more pressed choice, so nothing is hidden. Saved as soon as it is pressed. */
+function settingsView(view: ViewState): string {
+  const values = view.settings ?? {}
+  const rows = SETTINGS.map((setting) => {
+    const value = values[setting.key] ?? setting.fallback
+    const known = setting.choices.some((choice) => choice.value === value)
+    const choices = known ? setting.choices : [...setting.choices, { value: value as SettingValue, label: `${String(value)}${setting.unit}` }]
+    const buttons = choices
+      .map((choice) => {
+        const on = choice.value === value
+        return `<button class="segment${on ? ' on' : ''}" data-action="setting" data-key="${setting.key}" data-value="${escape(JSON.stringify(choice.value))}" aria-pressed="${on}">${escape(choice.label)}</button>`
+      })
+      .join('')
+    return `<li class="setting">
+      <div class="setting-text"><span>${setting.label}</span><span class="faint">${setting.hint}</span></div>
+      <div class="segmented" role="group" aria-label="${setting.label}">${buttons}</div>
+    </li>`
+  }).join('')
+  return `<section class="settings" aria-label="Settings">
+    <ul class="setting-list" role="list">${rows}</ul>
+    <p class="faint small">Saved as you press. Orca's Settings → Plugins → Agent Monitor Mimamori has the same settings with any value.</p>
+    <div class="actions"><button class="text-button" data-action="settings">Done</button></div>
+  </section>`
 }
 
 function charts(snapshot: PulseSnapshot, total: Track | undefined, range: RangeKey): string {
@@ -341,7 +467,9 @@ const ICON = {
   agents:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" /><path d="M2 13c.4-2.2 2-3.4 4-3.4s3.6 1.2 4 3.4" /><circle cx="11.2" cy="6.2" r="1.7" /><path d="M11 9.8c1.6 0 2.7.9 3 2.6" /></svg>',
   open: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3H13v3.5" /><path d="M13 3 7.5 8.5" /><path d="M11.5 9.5V13h-8.5V4.5H6.5" /></svg>',
-  chevron: '<svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>'
+  chevron: '<svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>',
+  settings:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" /><circle cx="10" cy="4.5" r="1.5" /><circle cx="6" cy="11.5" r="1.5" /></svg>'
 }
 
 export function escape(text: string): string {

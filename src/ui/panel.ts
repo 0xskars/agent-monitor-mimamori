@@ -1,7 +1,7 @@
 // The sidebar panel: mirrors the worker's snapshots and history, and sends its few actions back.
 import { recordSample } from '../history'
 import type { PulseHistory, PulseSnapshot } from '../protocol'
-import { FILTERS, IDLE, quitKey, RANGES, renderPanel, SORTS, type ViewState } from './view'
+import { FILTERS, IDLE, quitKey, RANGES, renderPanel, SETTINGS, SORTS, type ViewState } from './view'
 
 const CONFIRM_MS = 4000
 const CONFIRM_DELAY_MS = 400
@@ -19,7 +19,8 @@ const view: ViewState & { expanded: Set<string>; closing: Set<string> } = {
   closing: new Set(),
   notice: null,
   outsideOpen: false,
-  range: '15m'
+  range: '15m',
+  settings: null
 }
 let confirmTimer: number | undefined
 let armedAt = 0
@@ -35,6 +36,7 @@ function paint(): void {
   const selector = [
     `[data-action="${CSS.escape(focused.action)}"]`,
     focused.handle ? `[data-handle="${CSS.escape(focused.handle)}"]` : '',
+    focused.key ? `[data-key="${CSS.escape(focused.key)}"]` : '',
     focused.value ? `[data-value="${CSS.escape(focused.value)}"]` : ''
   ].join('')
   root.querySelector<HTMLElement>(selector)?.focus()
@@ -130,6 +132,33 @@ root.addEventListener('click', (event) => {
       saveView()
       paint()
       return
+    case 'settings':
+      if (view.settings) {
+        view.settings = null
+        paint()
+      } else {
+        loadSettings()
+      }
+      return
+    case 'setting': {
+      const setting = SETTINGS.find((option) => option.key === target.dataset.key)
+      const value: unknown = JSON.parse(target.dataset.value ?? 'null')
+      if (!setting || !view.settings) return
+      // Only the offered choices, or the value already set, can be pressed.
+      if (!setting.choices.some((choice) => choice.value === value) && view.settings[setting.key] !== value) return
+      if (typeof value !== 'number' && typeof value !== 'string' && typeof value !== 'boolean') return
+      view.settings = { ...view.settings, [setting.key]: value }
+      paint()
+      // A fresh sample shows the change now (alerts, status bar, agents outside Orca), not at the next tick.
+      orca.settings.set(setting.key, value).then(
+        () => orca.plugin.request('pulse.sample').then(accept, report),
+        (error: unknown) => {
+          report(error)
+          loadSettings()
+        }
+      )
+      return
+    }
     case 'sample':
       orca.plugin.request('pulse.sample').then(accept, report)
       return
@@ -180,6 +209,18 @@ function report(error: unknown): void {
   view.notice = { tone: 'error', text: error instanceof Error ? error.message : String(error) }
   paint()
 }
+
+/** Opens the settings view with what Orca has saved, and refreshes it when they change elsewhere. */
+function loadSettings(): void {
+  orca.settings.get().then((values) => {
+    view.settings = values
+    paint()
+  }, report)
+}
+
+orca.settings.onDidChange(() => {
+  if (view.settings) loadSettings()
+})
 
 orca.plugin.on('pulse.snapshot', accept)
 

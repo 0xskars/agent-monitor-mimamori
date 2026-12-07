@@ -62,7 +62,8 @@ const VIEW: ViewState = {
   closing: new Set(),
   notice: null,
   outsideOpen: false,
-  range: '15m'
+  range: '15m',
+  settings: null
 }
 
 test('sorts by the chosen column and hides plain terminals when asked', () => {
@@ -165,6 +166,17 @@ test('the chart range draws every sample up to 15 minutes and minute averages be
   assert.equal(hour.points, 2)
   assert.equal(hour.lastX, 'L160', 'the current minute reaches the right edge')
   assert.match(memoryLine('3h').html, /data-action="range" data-value="3h" aria-pressed="true"/)
+})
+
+test('the settings view presses the saved choice, shows a value set elsewhere, and offers Off for alerts', () => {
+  const html = renderPanel(null, {}, { ...VIEW, settings: { 'alert.memoryMB': 3000, 'alert.blockedMinutes': 0 } }, NOW)
+  assert.match(html, /data-action="settings" aria-label="Settings" aria-pressed="true"/)
+  assert.match(html, /data-key="alert.memoryMB" data-value="3000" aria-pressed="true">3000 MB</, 'a custom limit reads as one more pressed choice')
+  assert.match(html, /data-key="alert.memoryMB" data-value="0" aria-pressed="false">Off</)
+  assert.match(html, /data-key="alert.blockedMinutes" data-value="0" aria-pressed="true">Off</)
+  assert.match(html, /data-key="sample.seconds" data-value="5" aria-pressed="true">/, 'an unset setting shows its default')
+  assert.match(html, /data-key="close.method" data-value="&#34;cli&#34;" aria-pressed="true">Background</)
+  assert.ok(!html.includes('data-action="range"'), 'the chart range waits until settings close')
 })
 
 test('a memory chart frames the values, so a small change is visible but noise stays flat', () => {

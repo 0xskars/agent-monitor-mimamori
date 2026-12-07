@@ -45,9 +45,11 @@ Subagents come from Orca's `agent.tool.before` and `agent.tool.after` hooks: a `
 
 The status bar shows `working/agents · RAM`, accent while agents work, amber when one needs you, red when one is over the RAM alert. Its tooltip lists the heaviest sessions and agents outside Orca. Press it to toggle the sidebar.
 
-Notifications fire once when a session goes over **Alert above RAM** (it re-arms below 90%), and once per wait when an agent has waited for you **Alert when waiting** minutes. Set either to 0 to turn it off.
+Notifications fire once when a session goes over **Alert above RAM** (it re-arms below 90%), and once per wait when an agent has waited for you **Alert when waiting** minutes. Set either to **Off** to stop it.
 
 ## Settings
+
+Press the sliders button at the top right of the panel. Each setting offers a few common choices and is saved as you press it; **Done** goes back to your agents. Orca's **Settings → Plugins → Agent Monitor Mimamori** holds the same settings and takes any value in range, which the panel then shows as one more choice.
 
 | Setting | Default | |
 | --- | --- | --- |
