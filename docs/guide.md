@@ -2,10 +2,10 @@
 
 ## Reading the panel
 
-- **Agents RAM** and **Agents CPU** at the top add up every terminal running an agent, with a chart: the agents and everything they started. With **All** below, they become **Terminals RAM** and **Terminals CPU** and count plain terminals too, such as a dev server. **Machine** beside each label is the whole machine for comparison, and **Orca app** is what Orca itself uses outside its terminals.
+- **Agents RAM** and **Agents CPU** at the top add up every terminal running an agent and every agent chat, with a chart: the agents and everything they started. With **All** below, they become **Terminals RAM** and **Terminals CPU** and count plain terminals too, such as a dev server. **Machine** beside each label is the whole machine for comparison, and **Orca app** is what Orca itself uses outside its terminals.
 - **5m**, **15m**, **1h** and **3h** beside the title set how far back every chart in the panel reaches. 5m and 15m draw every sample; 1h and 3h draw one average per minute. The charts start when Orca does, so a long range fills as Orca keeps running.
 - The summary line counts agents that are **working**, that **need you** (blocked or waiting for an answer) and that are **idle**. Press one to show only those; press it again to show all.
-- Each row is one terminal: status and how long it has been in it, agent, workspace, RAM and CPU. The faint bar behind a row is its RAM next to the heaviest session; the small chart is its CPU.
+- Each row is one terminal, or one agent chat Orca runs without a terminal: status and how long it has been in it, agent, workspace, RAM and CPU. A chat reads **omp chat** (or **Chat** before Orca reports its status); it has no terminal to show or close, so it never counts as idle. The faint bar behind a row is its RAM next to the heaviest session; the small chart is its CPU.
 - Press a row for its details: CPU in cores, tokens and messages, session age, last output, running tool, process count, a memory chart, subagents and the busiest processes under it.
 
 **Agents** shows terminals running an agent; **All** adds plain terminals, such as a dev server.

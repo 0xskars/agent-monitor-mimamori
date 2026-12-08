@@ -425,8 +425,10 @@ function rowHtml(row: PulseRow, track: Track | undefined, view: ViewState, heavi
   // Only Orca's own state names reach the class attribute.
   const state = row.idle ? 'idle' : row.state && STATE_LABEL[row.state] ? row.state : 'none'
   const since = row.stateSince !== null ? ` ${formatDuration(now - row.stateSince)}` : ''
-  const status = row.idle ? `Idle${since}` : row.state ? `${STATE_LABEL[row.state]}${since}` : 'Terminal'
-  const meta = [status, row.agent, row.workspace].filter(Boolean).map((part) => escape(String(part))).join('<span class="sep">·</span>')
+  const status = row.idle ? `Idle${since}` : row.state ? `${STATE_LABEL[row.state]}${since}` : row.kind === 'chat' ? 'Chat' : 'Terminal'
+  // A chat is labelled so, since it has no terminal to show; a chat with no status already reads Chat.
+  const agent = row.kind === 'chat' && row.state ? `${row.agent ?? 'agent'} chat` : row.agent
+  const meta = [status, agent, row.workspace].filter(Boolean).map((part) => escape(String(part))).join('<span class="sep">·</span>')
   const span = spanOf(track, view.range, snapshot.at)
   const cpu = span.cpu.map((value) => machineCpu(value, snapshot.cores))
   const spark = frame(56, 20, span)
@@ -495,10 +497,10 @@ function details(row: PulseRow, span: Span, view: ViewState, snapshot: PulseSnap
   return `<div class="details">
     ${facts.length ? `<dl>${facts.map(([key, value]) => `<dt>${key}</dt><dd>${escape(value)}</dd>`).join('')}</dl>` : ''}
     ${chart}${subagents}${processes}
-    <div class="actions">
+    ${row.kind === 'chat' ? '' : `<div class="actions">
       <button class="text-button" data-action="focus" data-handle="${handle}">${ICON.open}Show in Orca</button>
       <button class="text-button danger${confirming ? ' confirm' : ''}" data-action="close" data-handle="${handle}"${closing ? ' disabled' : ''} title="${how}">${closeLabel}</button>
-    </div>
+    </div>`}
   </div>`
 }
 

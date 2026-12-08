@@ -8,8 +8,10 @@ export type Subagent = { id: string; tool: string; label: string; startedAt: num
 
 export type ToolActivity = { name: string; at: number; running: boolean }
 
-/** One Orca terminal, usually running an agent. */
+/** One Orca terminal, usually running an agent, or an agent chat Orca runs without a terminal. */
 export type PulseRow = {
+  /** A chat has no terminal to show or close, nor processes of its own to list. */
+  kind: 'terminal' | 'chat'
   handle: string
   title: string
   workspace: string

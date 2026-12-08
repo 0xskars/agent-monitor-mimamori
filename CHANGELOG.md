@@ -7,6 +7,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - Light or dark in one press: a sun/moon button in the panel's header, and a Theme row in its settings with Auto to follow Orca's theme again.
+- Agent chats Orca runs without a terminal get a row of their own, with RAM, CPU, status, tokens and messages, so a chat-only Orca no longer reads zero ([#2](https://github.com/0xskars/agent-monitor-mimamori/issues/2)).
 
 ### Changed
 

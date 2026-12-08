@@ -75,6 +75,7 @@ function input(overrides: Partial<RowInput> = {}): RowInput {
     idleMs: 2 * HOUR,
     workspaces: [
       {
+        id: 'ws_1',
         name: 'Workspaces',
         agents: [
           {
@@ -86,7 +87,7 @@ function input(overrides: Partial<RowInput> = {}): RowInput {
             sessionId: 'ses_1',
             task: null
           },
-          // A chat or an agent Orca cannot tie to a terminal: no row.
+          // An agent with no terminal and no chat in the sweep: no row.
           { terminalId: null, title: null, agent: 'omp', state: 'done', stateStartedAt: 0 }
         ],
         terminals: [{ id: 'term_agent', title: 'π - 🌱 SEED' }, { id: 'term_shell', title: 'zsh' }]
@@ -95,7 +96,7 @@ function input(overrides: Partial<RowInput> = {}): RowInput {
     terminals: parseTerminals(TERMINALS),
     sweep: parseSweep(SWEEP),
     children: childrenByParent(parsePs(PS)),
-    sessions: new Map([['ses_1', { createdAt: NOW - 5 * HOUR, tokens: 82_747_853, messages: 367 }]]),
+    sessions: new Map([['ses_1', { title: 'SEED: Draft the launch post', createdAt: NOW - 5 * HOUR, tokens: 82_747_853, messages: 367 }]]),
     activity: () => undefined,
     ...overrides
   }
@@ -103,6 +104,7 @@ function input(overrides: Partial<RowInput> = {}): RowInput {
 
 function row(overrides: Partial<PulseRow>): PulseRow {
   return {
+    kind: 'terminal',
     handle: 'term_x',
     title: 'Agent',
     workspace: 'ws',
@@ -161,6 +163,7 @@ test('an agent past terminal.list still gets a row, without metrics when the CLI
       children: null,
       workspaces: [
         {
+          id: 'ws_repo',
           name: 'repo · main',
           agents: [{ terminalId: 'term_late', title: 'Claude', agent: 'claude', state: 'blocked', stateStartedAt: NOW }],
           terminals: []
@@ -181,6 +184,7 @@ test('an agent is idle once done and quiet for the idle time, counting from its 
       input({
         workspaces: [
           {
+            id: 'ws_idle',
             name: 'ws',
             agents: [{ terminalId: 'term_agent', title: 'a', agent: 'omp', state: 'done', stateStartedAt }],
             terminals: []
@@ -466,4 +470,58 @@ test('a failed command reads as the line naming its error', () => {
   assert.equal(errorLine('\n  permission denied  \n'), 'permission denied')
   assert.equal(errorLine(''), '')
   assert.equal(errorLine(`TypeError: ${'x'.repeat(300)}`).length, 200)
+})
+
+// ---- Agent chats: agents Orca runs without a terminal ----
+
+test('an agent chat gets a row with its usage, session and status, and never counts as idle', () => {
+  const sweep = parseSweep({
+    ok: true,
+    result: {
+      worktrees: [
+        {
+          worktreeId: 'ws_chat',
+          worktreeName: 'Notes workspace',
+          sessions: [],
+          chats: [
+            { agentSessionId: 'orca-chat-1', agent: 'omp', name: 'Plan the week', cpu: 1.5, memory: 660_000_000 },
+            { agentSessionId: 'ses_dsh', agent: 'dsh', name: 'Fix the panel', cpu: 0, memory: 120_000_000 }
+          ]
+        },
+        { worktreeId: 'elsewhere', worktreeName: 'sandbox workspace', sessions: [], chats: [{ agentSessionId: 'orca-chat-2', agent: 'omp', name: 'Spike', cpu: 0, memory: 1 }] }
+      ]
+    }
+  })
+  const rows = buildRows(
+    input({
+      workspaces: [
+        {
+          id: 'ws_chat',
+          name: 'notes',
+          agents: [{ terminalId: null, title: null, agent: 'omp', state: 'done', stateStartedAt: NOW - 5 * HOUR, sessionId: 'ses_week' }],
+          terminals: []
+        }
+      ],
+      terminals: new Map(),
+      sweep,
+      sessions: new Map([
+        ['ses_week', { title: 'Plan the week', createdAt: NOW - 6 * HOUR, tokens: 1000, messages: 12 }],
+        ['ses_dsh', { title: 'Fix the panel', createdAt: NOW - HOUR, tokens: 50, messages: 2 }]
+      ])
+    })
+  )
+  assert.deepEqual(
+    rows.map((row) => [row.kind, row.handle, row.title, row.workspace, row.agent, row.state, row.sessionId, row.tokens, row.memory, row.idle]),
+    [
+      ['chat', 'chat:orca-chat-1', 'Plan the week', 'notes', 'omp', 'done', 'ses_week', 1000, 660_000_000, false],
+      ['chat', 'chat:ses_dsh', 'Fix the panel', 'notes', 'dsh', null, 'ses_dsh', 50, 120_000_000, false],
+      ['chat', 'chat:orca-chat-2', 'Spike', 'sandbox', 'omp', null, null, null, 1, false]
+    ]
+  )
+})
+
+test('a chat whose session a terminal already shows gets no second row', () => {
+  const sweep = { ...parseSweep(SWEEP), chats: [{ id: 'ses_1', agent: 'omp', name: 'SEED', workspaceId: null, workspace: null, cpu: 0, memory: 1 }] }
+  const rows = buildRows(input({ sweep }))
+  assert.equal(rows.filter((row) => row.kind === 'chat').length, 0)
 })

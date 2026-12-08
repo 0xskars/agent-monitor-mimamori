@@ -7,6 +7,7 @@ const NOW = 1_800_000_000_000
 
 function row(handle: string, overrides: Partial<PulseRow> = {}): PulseRow {
   return {
+    kind: 'terminal',
     handle,
     title: handle,
     workspace: 'ws',
@@ -130,6 +131,14 @@ test('close asks for a second press, for one session and for every idle one', ()
   assert.match(renderPanel(snapshotOf(rows), {}, { ...open, confirming: IDLE }, NOW), />Close 2\?</)
   assert.match(renderPanel(snapshotOf(rows), {}, { ...open, confirming: 'c' }, NOW), />Close it\?</)
   assert.ok(!renderPanel(snapshotOf([row('c')]), {}, VIEW, NOW).includes('Close idle'))
+})
+
+test('an agent chat reads as one, with nothing to show or close', () => {
+  const chat = row('chat:c1', { kind: 'chat', state: 'done', stateSince: NOW - 2 * 3_600_000, agent: 'omp' })
+  const html = renderPanel(snapshotOf([chat]), {}, { ...VIEW, expanded: new Set(['chat:c1']) }, NOW)
+  assert.match(html, /Done 2h<span class="sep">·<\/span>omp chat/)
+  assert.ok(!html.includes('Show in Orca') && !html.includes('Close session'))
+  assert.match(renderPanel(snapshotOf([{ ...chat, state: null, stateSince: null }]), {}, VIEW, NOW), /row-meta">Chat<span class="sep">·<\/span>omp</)
 })
 
 test('the chosen sort and scope are the pressed segments', () => {

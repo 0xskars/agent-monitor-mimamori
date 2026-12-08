@@ -80,6 +80,7 @@ function build(now: number): { snapshot: PulseSnapshot; history: PulseHistory } 
     }))
     const tool: ToolActivity | null = spec.toolAgo ? { name: spec.toolAgo.name, at: now - spec.toolAgo.ago, running: true } : null
     return {
+      kind: 'terminal',
       handle: spec.handle,
       title: spec.title,
       workspace: spec.workspace ?? '',

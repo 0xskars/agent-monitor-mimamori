@@ -99,27 +99,26 @@ export default function activate(orca: OrcaWorkerApi): void {
     return readSettings(await orca.settings.get())
   }
 
+  /** Every workspace's agents, chats included; terminals only where Orca counts some. */
   async function readWorkspaces(): Promise<WorkspaceView[]> {
     const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
     const views = await Promise.all(
-      workspaces
-        .filter((workspace) => (workspace.status?.terminalCount ?? 0) > 0)
-        .map(async (workspace): Promise<WorkspaceView | null> => {
-          try {
-            const [agents, terminals] = await Promise.all([
-              orca.host.call('agents.list', { workspaceId: workspace.id }),
-              orca.host.call('terminal.list', { workspaceId: workspace.id })
-            ])
-            // Orca names a folder workspace "<folder> workspace"; the folder is enough here.
-            const base = workspace.kind === 'folder' ? workspace.name.replace(/ workspace$/i, '') : workspace.name
-            const name = workspace.project && workspace.project !== base ? `${workspace.project} · ${base}` : base
-            return { name, agents: agents.agents, terminals: terminals.terminals }
-          } catch (error) {
-            // A workspace removed between the two calls.
-            orca.log(`skipped ${workspace.id}: ${message(error)}`)
-            return null
-          }
-        })
+      workspaces.map(async (workspace): Promise<WorkspaceView | null> => {
+        try {
+          const [agents, terminals] = await Promise.all([
+            orca.host.call('agents.list', { workspaceId: workspace.id }),
+            (workspace.status?.terminalCount ?? 0) > 0 ? orca.host.call('terminal.list', { workspaceId: workspace.id }) : { terminals: [] }
+          ])
+          // Orca names a folder workspace "<folder> workspace"; the folder is enough here.
+          const base = workspace.kind === 'folder' ? workspace.name.replace(/ workspace$/i, '') : workspace.name
+          const name = workspace.project && workspace.project !== base ? `${workspace.project} · ${base}` : base
+          return { id: workspace.id, name, agents: agents.agents, terminals: terminals.terminals }
+        } catch (error) {
+          // A workspace removed between the two calls.
+          orca.log(`skipped ${workspace.id}: ${message(error)}`)
+          return null
+        }
+      })
     )
     return views.filter((view): view is WorkspaceView => view !== null)
   }
@@ -132,7 +131,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       sessions = new Map(
         result.sessions.map((session) => [
           session.sessionId,
-          { createdAt: session.createdAt, tokens: session.totalTokens, messages: session.messageCount }
+          { title: session.title, createdAt: session.createdAt, tokens: session.totalTokens, messages: session.messageCount }
         ])
       )
     } catch (error) {

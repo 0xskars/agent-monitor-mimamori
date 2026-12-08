@@ -8,12 +8,17 @@ import type { AgentState, CloseMethod, ProcessInfo, PulseRow, PulseSnapshot, Pul
 
 export type Usage = { pid: number; cpu: number; memory: number }
 
+/** An agent chat: an agent Orca runs without a terminal, keyed by Orca's own chat id. */
+export type ChatUsage = { id: string; agent: string | null; name: string | null; workspaceId: string | null; workspace: string | null; cpu: number; memory: number }
+
 /** Per pty id, the same numbers Orca's Resource Usage popover shows (memory is each process's
- *  footprint, as Activity Monitor counts it). `host` is the whole machine's memory in use. */
+ *  footprint, as Activity Monitor counts it), and each agent chat's. `host` is the whole machine's
+ *  memory in use. */
 export type Sweep = {
   app: { cpu: number; memory: number } | null
   host: { used: number; total: number } | null
   ptys: Map<string, Usage>
+  chats: ChatUsage[]
 }
 
 export function parseSweep(output: unknown): Sweep {
@@ -21,12 +26,26 @@ export function parseSweep(output: unknown): Sweep {
   const app = field(result, 'app')
   const host = field(result, 'host')
   const ptys = new Map<string, Usage>()
+  const chats: ChatUsage[] = []
   for (const worktree of list(field(result, 'worktrees'))) {
     for (const session of list(field(worktree, 'sessions'))) {
       const id = field(session, 'sessionId')
       const pid = field(session, 'pid')
       if (typeof id !== 'string' || typeof pid !== 'number') continue
       ptys.set(id, { pid, cpu: number(field(session, 'cpu')), memory: number(field(session, 'memory')) })
+    }
+    for (const chat of list(field(worktree, 'chats'))) {
+      const id = field(chat, 'agentSessionId')
+      if (typeof id !== 'string') continue
+      chats.push({
+        id,
+        agent: text(field(chat, 'agent')),
+        name: text(field(chat, 'name')),
+        workspaceId: text(field(worktree, 'worktreeId')),
+        workspace: text(field(worktree, 'worktreeName')),
+        cpu: number(field(chat, 'cpu')),
+        memory: number(field(chat, 'memory'))
+      })
     }
   }
   const appCpu = field(app, 'cpu')
@@ -36,7 +55,8 @@ export function parseSweep(output: unknown): Sweep {
   return {
     app: typeof appCpu === 'number' && typeof appMemory === 'number' ? { cpu: appCpu, memory: appMemory } : null,
     host: typeof hostUsed === 'number' && typeof hostTotal === 'number' && hostTotal > 0 ? { used: hostUsed, total: hostTotal } : null,
-    ptys
+    ptys,
+    chats
   }
 }
 
@@ -313,9 +333,9 @@ export type HostAgent = {
   task?: { title: string } | null
 }
 
-export type WorkspaceView = { name: string; agents: HostAgent[]; terminals: { id: string; title?: string }[] }
+export type WorkspaceView = { id: string; name: string; agents: HostAgent[]; terminals: { id: string; title?: string }[] }
 
-export type SessionInfo = { createdAt: number | null; tokens: number; messages: number }
+export type SessionInfo = { title: string; createdAt: number | null; tokens: number; messages: number }
 
 export type RowInput = {
   now: number
@@ -344,6 +364,7 @@ export function buildRows(input: RowInput): PulseRow[] {
       rows.push(buildRow(input, handle, workspace.name, terminalTitle, agents.get(handle)))
     }
   }
+  rows.push(...chatRows(input, new Set(rows.map((row) => row.sessionId))))
   return rows
 }
 
@@ -364,6 +385,7 @@ function buildRow(
   const lastOutputAt = cli?.lastOutputAt ?? null
   const quietSince = Math.max(lastOutputAt ?? 0, stateSince ?? 0)
   return {
+    kind: 'terminal',
     handle,
     title: cleanTitle(agent?.title ?? terminalTitle ?? handle, workspace),
     workspace,
@@ -386,6 +408,55 @@ function buildRow(
     toolCalls: activity?.toolCalls ?? 0,
     idle: state === 'done' && quietSince > 0 && input.now - quietSince >= input.idleMs
   }
+}
+
+/** One row per agent chat whose session no terminal row shows. Orca's chat id is the agent's
+ *  session id for some agents; for others the session is the one titled as the chat. Its status is
+ *  the terminal-less agent `agents.list` gives for that session. A chat has nothing to close, so it
+ *  is never idle. */
+function chatRows(input: RowInput, shown: ReadonlySet<string | null>): PulseRow[] {
+  const chats = input.sweep?.chats ?? []
+  if (chats.length === 0) return []
+  const byTitle = new Map<string, string>()
+  for (const [id, session] of input.sessions) if (!byTitle.has(session.title)) byTitle.set(session.title, id)
+  const agents = new Map<string, HostAgent>()
+  for (const workspace of input.workspaces) {
+    for (const agent of workspace.agents) if (!agent.terminalId && agent.sessionId) agents.set(agent.sessionId, agent)
+  }
+  const names = new Map(input.workspaces.map((workspace) => [workspace.id, workspace.name]))
+  const rows: PulseRow[] = []
+  for (const chat of chats) {
+    const sessionId = input.sessions.has(chat.id) ? chat.id : chat.name !== null ? byTitle.get(chat.name) ?? null : null
+    if (sessionId !== null && shown.has(sessionId)) continue
+    const session = sessionId !== null ? input.sessions.get(sessionId) : undefined
+    const agent = sessionId !== null ? agents.get(sessionId) : undefined
+    const workspace = (chat.workspaceId !== null ? names.get(chat.workspaceId) : undefined) ?? chat.workspace?.replace(/ workspace$/i, '') ?? ''
+    rows.push({
+      kind: 'chat',
+      handle: `chat:${chat.id}`,
+      title: cleanTitle(chat.name ?? session?.title ?? 'Chat', workspace),
+      workspace,
+      agent: chat.agent ?? agent?.agent ?? null,
+      state: agent?.state ?? null,
+      stateSince: agent?.stateStartedAt ?? null,
+      task: agent?.task?.title ?? null,
+      sessionId,
+      sessionStartedAt: session?.createdAt ?? null,
+      tokens: session?.tokens ?? null,
+      messages: session?.messages ?? null,
+      lastOutputAt: null,
+      pid: null,
+      cpu: chat.cpu,
+      memory: chat.memory,
+      processes: 0,
+      top: [],
+      subagents: [],
+      tool: null,
+      toolCalls: 0,
+      idle: false
+    })
+  }
+  return rows
 }
 
 /** Agent CLIs prefix their titles with a glyph or spinner and may end them with the folder:
@@ -567,6 +638,10 @@ function field(value: unknown, key: string): unknown {
 
 function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
+}
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null
 }
 
 function number(value: unknown): number {
