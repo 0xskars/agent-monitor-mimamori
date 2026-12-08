@@ -35,7 +35,7 @@ Get Agent Monitor Mimamori from [Orca plugins](https://orca.dev/plugins/0xskars/
 orca plugin install 0xskars/agent-monitor-mimamori
 ```
 
-Orca lists the access it asks for before it runs; [SECURITY.md](SECURITY.md) explains each one. Nothing leaves your machine: no network requests, no files written, no dependencies. RAM and CPU need the `orca` CLI and work on macOS and Linux.
+Orca lists the access it asks for before it runs; [SECURITY.md](SECURITY.md) explains each one. Nothing leaves your machine: no network requests, no files written, no dependencies. RAM and CPU come from the `orca` CLI Orca ships with, on macOS, Linux and Windows.
 
 ## License
 

@@ -8,6 +8,7 @@ import {
   cleanTitle,
   cpuTimes,
   cliFailure,
+  errorLine,
   findStrays,
   isHelperProcess,
   machineCpu,
@@ -15,9 +16,11 @@ import {
   parseArgs,
   parseElapsed,
   parsePs,
+  parseWindowsProcesses,
   parseSweep,
   parseTerminals,
   readSettings,
+  statusBarFor,
   totalsOf,
   type AlertMemory,
   type RowInput
@@ -363,4 +366,104 @@ test("agents' own background helpers are not sessions", () => {
   assert.equal(isHelperProcess(args.get(28414) ?? ''), false)
   assert.equal(isHelperProcess(args.get(29983) ?? ''), false)
   assert.equal(isHelperProcess(args.get(800) ?? ''), false)
+})
+
+// ---- Windows: Win32_Process rows instead of ps ----
+
+const SECOND = 1000
+function winRow(pid: number, ppid: number, name: string, ageMs: number, extra: Record<string, unknown> = {}) {
+  return { pid, ppid, memory: 1024 * 1024, cpuMs: 0, ageMs, name, args: String.raw`"C:\bin\${name}"`, ...extra }
+}
+
+test('Windows process rows become procs with bare names, bytes, lifetime CPU and command lines', () => {
+  const { procs, args } = parseWindowsProcesses([
+    winRow(4, 0, 'System', 9_000 * SECOND, { args: null }),
+    winRow(2648, 2736, 'claude.exe', 100 * SECOND, { memory: 300_000_000, cpuMs: 25 * SECOND, args: String.raw`"C:\Users\me\.local\bin\claude.exe" --resume` }),
+    winRow(2736, 4, 'powershell.exe', 200 * SECOND),
+    winRow(77, 4, 'Brand New.EXE', 0, { cpuMs: 5 })
+  ])
+  assert.deepEqual(
+    procs.map((proc) => [proc.pid, proc.ppid, proc.name, proc.memory, proc.elapsedMs]),
+    [
+      [4, 0, 'System', 1024 * 1024, 9_000 * SECOND],
+      [2648, 2736, 'claude', 300_000_000, 100 * SECOND],
+      [2736, 4, 'powershell', 1024 * 1024, 200 * SECOND],
+      [77, 4, 'Brand New', 1024 * 1024, 0]
+    ]
+  )
+  assert.equal(procs[1].cpu, 25, 'CPU time over its lifetime, like Linux ps')
+  assert.equal(procs[3].cpu, 0, 'a process younger than a millisecond has no rate yet')
+  assert.equal(args.get(2648), String.raw`"C:\Users\me\.local\bin\claude.exe" --resume`)
+  assert.equal(args.get(4), '', 'protected processes hide their command line')
+})
+
+test('Windows process rows: one object, junk and reused parent pids', () => {
+  assert.deepEqual(parseWindowsProcesses(winRow(10, 4, 'claude.exe', SECOND)).procs.map((proc) => proc.pid), [10])
+  assert.deepEqual(parseWindowsProcesses(null).procs, [])
+  assert.deepEqual(parseWindowsProcesses('nope').procs, [])
+  assert.deepEqual(parseWindowsProcesses([{ pid: 'x' }, 7, winRow(11, 4, 'cmd.exe', SECOND)]).procs.map((proc) => proc.pid), [11])
+  // pid 500 died and was reused by a process started after its old child: that link is stale.
+  const reused = parseWindowsProcesses([winRow(500, 4, 'notepad.exe', 10 * SECOND), winRow(900, 500, 'claude.exe', 60 * SECOND)])
+  assert.equal(reused.procs.find((proc) => proc.pid === 900)?.ppid, 0, 'a parent younger than its child is not its parent')
+  assert.equal(reused.procs.find((proc) => proc.pid === 500)?.ppid, 4)
+})
+
+test('Windows: Orca roots stop at Orca, so agents in other terminals are outside it', () => {
+  // Orca's window under Explorer with the worker below it, Orca's detached terminal daemon (parent
+  // gone), a claude in Orca's terminal, one Orca started directly, and a claude in Windows Terminal.
+  const procs = parseWindowsProcesses([
+    winRow(21780, 4, 'explorer.exe', 3_600 * SECOND),
+    winRow(24064, 21780, 'Orca.exe', 3_000 * SECOND),
+    winRow(12804, 24064, 'Orca.exe', 3_000 * SECOND),
+    winRow(19168, 22676, 'Orca.exe', 2_000 * SECOND),
+    winRow(10784, 19168, 'orca-terminal-host.exe', 2_000 * SECOND),
+    winRow(2736, 10784, 'powershell.exe', 1_000 * SECOND),
+    winRow(2648, 2736, 'claude.exe', 900 * SECOND),
+    winRow(11772, 19168, 'claude.exe', 800 * SECOND),
+    winRow(5000, 21780, 'WindowsTerminal.exe', 500 * SECOND),
+    winRow(5001, 5000, 'pwsh.exe', 400 * SECOND),
+    winRow(5002, 5001, 'Claude.exe', 300 * SECOND, { memory: 200_000_000 }),
+    winRow(5003, 5002, 'node.exe', 200 * SECOND, { memory: 50_000_000 })
+  ]).procs
+  const inside = orcaRoots(procs, 12804)
+  assert.deepEqual(inside, [24064, 19168], 'the app above the worker and the detached terminal daemon, never Explorer')
+  const strays = findStrays(procs, childrenByParent(procs), inside, NOW)
+  assert.deepEqual(
+    strays.map((stray) => [stray.pid, stray.agent, stray.host, stray.processes, stray.memory]),
+    [[5002, 'Claude', 'WindowsTerminal', 2, 250_000_000]]
+  )
+})
+
+test("the status bar tooltip stays inside Orca's 256-character limit", () => {
+  const snapshot: PulseSnapshot = {
+    at: NOW,
+    rows: [row({ handle: 'h', title: 'a long agent title '.repeat(20), memory: 1024 })],
+    totals: { agents: 1, working: 1, waiting: 0, idle: 0, subagents: 0, cpu: 1, memory: 1024 },
+    app: { cpu: 1, memory: 1024 },
+    machine: { cpu: null, memory: null },
+    error: String.raw`Cannot find module C:\Users\me\AppData\Local\Programs\orca\diagnostics`,
+    closeMethod: 'cli',
+    cores: 8,
+    strays: []
+  }
+  const { tooltip } = statusBarFor(snapshot, readSettings({}))
+  assert.equal(tooltip.length, 256)
+  assert.ok(tooltip.endsWith('...'))
+  assert.ok(!statusBarFor({ ...snapshot, rows: [], error: null }, readSettings({})).tooltip.includes('...'), 'a short tooltip is left alone')
+})
+
+test('a failed command reads as the line naming its error', () => {
+  const stack = [
+    'node:internal/modules/cjs/loader:1587',
+    '  throw err;',
+    '  ^',
+    '',
+    String.raw`Error: Cannot find module 'C:\Users\me\AppData\Local\Programs\orca\diagnostics'`,
+    '    at Module._resolveFilename (node:internal/modules/cjs/loader:1584:15)',
+    'Node.js v24.22.3'
+  ].join('\n')
+  assert.equal(errorLine(stack), String.raw`Error: Cannot find module 'C:\Users\me\AppData\Local\Programs\orca\diagnostics'`)
+  assert.equal(errorLine('\n  permission denied  \n'), 'permission denied')
+  assert.equal(errorLine(''), '')
+  assert.equal(errorLine(`TypeError: ${'x'.repeat(300)}`).length, 200)
 })

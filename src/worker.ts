@@ -1,8 +1,10 @@
 // Samples every terminal on a timer: agent status from the plugin API, RAM and CPU from Orca's
-// resource sweep (the orca CLI), process trees from `ps`, subagents from the tool hooks. The
-// status bar item keeps this worker running while the plugin is enabled.
+// resource sweep (the orca CLI), process trees from `ps` (a PowerShell query on Windows), subagents
+// from the tool hooks. The status bar item keeps this worker running while the plugin is enabled.
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { cpus } from 'node:os'
+import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { ActivityTracker } from './activity'
 import { recordSample } from './history'
@@ -13,6 +15,7 @@ import {
   childrenByParent,
   cpuTimes,
   cliFailure,
+  errorLine,
   findStrays,
   isAgentCommand,
   isHelperProcess,
@@ -20,6 +23,7 @@ import {
   orcaRoots,
   parseArgs,
   parsePs,
+  parseWindowsProcesses,
   parseSweep,
   parseTerminals,
   PS_FORMAT,
@@ -37,14 +41,41 @@ import {
 } from './model'
 import type { CloseResult, PulseHistory, PulseSnapshot, Stray } from './protocol'
 
-type ProcessTable = { procs: Proc[]; children: Map<number, Proc[]> }
+/** `args` holds each process's command line when the sweep already read it (Windows). */
+type ProcessTable = { procs: Proc[]; children: Map<number, Proc[]>; args?: Map<number, string> }
 
 const SESSIONS_EVERY_MS = 30_000
 const SESSION_LIMIT = 200
 const EXEC_TIMEOUT_MS = 15_000
 
-/** Orca exports it where it knows the executable; Linux names it orca-ide (orca is the screen reader). */
-const ORCA_CLI = process.env.ORCA_CLI_COMMAND || (process.platform === 'linux' ? 'orca-ide' : 'orca')
+/** The CLI Orca ships beside its executable: `resources/bin` on Windows and Linux, the app bundle's
+ *  `Contents/Resources/bin` on macOS. On Windows a bare `orca` would find `Orca.exe` instead, which
+ *  the worker's environment starts as Node, so the packaged launcher is named outright. */
+function packagedCli(): string | null {
+  const bundle = /^(.*?\.app)\//.exec(process.execPath)?.[1]
+  const candidates = [
+    ...(bundle ? [join(bundle, 'Contents', 'Resources', 'bin', 'orca')] : []),
+    join(dirname(process.execPath), 'resources', 'bin', process.platform === 'win32' ? 'orca.exe' : 'orca')
+  ]
+  return candidates.find((path) => existsSync(path)) ?? null
+}
+
+/** Orca exports ORCA_CLI_COMMAND where it knows the executable; outside a packaged Orca, Linux names
+ *  the CLI orca-ide (orca is the screen reader). */
+const ORCA_CLI = process.env.ORCA_CLI_COMMAND || packagedCli() || (process.platform === 'linux' ? 'orca-ide' : 'orca')
+
+const POWERSHELL = `${process.env.SystemRoot ?? 'C:/Windows'}/System32/WindowsPowerShell/v1.0/powershell.exe`
+/** Every process with what `ps` gives elsewhere, plus its command line, as JSON. */
+const WINDOWS_PROCESSES = [
+  '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+  '$now = Get-Date',
+  '@(Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{',
+  '  pid = [int64]$_.ProcessId; ppid = [int64]$_.ParentProcessId; memory = [int64]$_.WorkingSetSize',
+  '  cpuMs = [int64](($_.KernelModeTime + $_.UserModeTime) / 10000)',
+  '  ageMs = $(if ($_.CreationDate) { [int64][Math]::Max(0, ($now - $_.CreationDate).TotalMilliseconds) } else { [int64]0 })',
+  '  name = $_.Name; args = $_.CommandLine',
+  '} }) | ConvertTo-Json -Compress'
+].join('\n')
 const CORES = Math.max(1, cpus().length)
 /** Orca's terminal handles; anything else is refused before it can reach the CLI as an argument. */
 const TERMINAL_HANDLE = /^term_[\w-]+$/
@@ -126,14 +157,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       readWorkspaces(),
       runJson(['diagnostics', 'memory', '--json']).then(parseSweep).then(ok, failed<Sweep>),
       runJson(['terminal', 'list', '--json']).then(parseTerminals).then(ok, failed<Map<string, CliTerminal>>),
-      process.platform === 'win32'
-        ? ok<ProcessTable | null>(null)
-        : run('/bin/ps', ['-A', '-o', PS_FORMAT])
-            .then((out): ProcessTable => {
-              const procs = parsePs(out)
-              return { procs, children: childrenByParent(procs) }
-            })
-            .then(ok, failed<ProcessTable>),
+      readProcessTable().then(ok, failed<ProcessTable>),
       readSessions(now)
     ])
     const rows = buildRows({
@@ -152,7 +176,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (config.showStrays && ps.value) {
       const { procs, children } = ps.value
       const terminalPids = [...(sweep.value?.ptys.values() ?? [])].map((usage) => usage.pid)
-      strays = await withoutHelpers(findStrays(procs, children, [...orcaRoots(procs, process.pid), ...terminalPids], now))
+      strays = await withoutHelpers(ps.value.args, findStrays(procs, children, [...orcaRoots(procs, process.pid), ...terminalPids], now))
     }
     const next: PulseSnapshot = {
       at: now,
@@ -227,8 +251,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function quit(pid: number): Promise<{ quit: boolean }> {
     const stray = snapshot?.strays.find((candidate) => candidate.pid === pid)
     if (!stray) throw new Error('Not an agent this panel shows')
-    const current = (await run('/bin/ps', ['-o', 'comm=', '-p', String(pid)]).catch(() => '')).trim()
-    if (!isAgentCommand(current.slice(current.lastIndexOf('/') + 1))) throw new Error(`${stray.agent} (pid ${pid}) has already exited`)
+    if (!isAgentCommand(await currentCommand(pid))) throw new Error(`${stray.agent} (pid ${pid}) has already exited`)
     process.kill(pid, 'SIGTERM')
     void sample().catch((error) => orca.log(`sample failed: ${message(error)}`))
     return { quit: true }
@@ -286,10 +309,34 @@ function failed<T>(error: unknown): Outcome<T> {
 }
 
 /** Drops agents' own background helpers, which `comm` alone cannot tell from sessions. */
-async function withoutHelpers(strays: Stray[]): Promise<Stray[]> {
+async function withoutHelpers(known: Map<number, string> | undefined, strays: Stray[]): Promise<Stray[]> {
   if (strays.length === 0) return strays
-  const args = parseArgs(await run('/bin/ps', ['-o', 'pid=,args=', '-p', strays.map((stray) => stray.pid).join(',')]).catch(() => ''))
+  const args = known ?? parseArgs(await run('/bin/ps', ['-o', 'pid=,args=', '-p', strays.map((stray) => stray.pid).join(',')]).catch(() => ''))
   return strays.filter((stray) => !isHelperProcess(args.get(stray.pid) ?? ''))
+}
+
+async function readProcessTable(): Promise<ProcessTable> {
+  if (process.platform === 'win32') {
+    const { procs, args } = parseWindowsProcesses(JSON.parse(await runPowerShell(WINDOWS_PROCESSES)))
+    return { procs, children: childrenByParent(procs), args }
+  }
+  const procs = parsePs(await run('/bin/ps', ['-A', '-o', PS_FORMAT]))
+  return { procs, children: childrenByParent(procs) }
+}
+
+/** The bare command name `pid` runs now, or '' once it has exited. */
+async function currentCommand(pid: number): Promise<string> {
+  if (process.platform === 'win32') {
+    const script = `(Get-Process -Id ${Math.trunc(pid)} -ErrorAction SilentlyContinue).ProcessName`
+    return (await runPowerShell(script).catch(() => '')).trim()
+  }
+  const current = (await run('/bin/ps', ['-o', 'comm=', '-p', String(pid)]).catch(() => '')).trim()
+  return current.slice(current.lastIndexOf('/') + 1)
+}
+
+/** Encoded, so no quoting of the script reaches the command line. */
+function runPowerShell(script: string): Promise<string> {
+  return run(POWERSHELL, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')])
 }
 
 function run(file: string, args: readonly string[]): Promise<string> {
@@ -299,7 +346,7 @@ function run(file: string, args: readonly string[]): Promise<string> {
       if (!error) return resolve(stdout)
       if (error.code === 'ENOENT') return reject(new Error(`${file} not found`))
       // The orca CLI prints its error envelope on stdout and exits non-zero.
-      reject(new Error(parsedFailure(stdout) ?? (stderr.trim() || error.message)))
+      reject(new Error(parsedFailure(stdout) ?? (errorLine(stderr) || error.message)))
     })
   })
 }

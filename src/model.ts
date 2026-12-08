@@ -121,8 +121,54 @@ export function parseElapsed(text: string): number {
   return (((Number(days) * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000
 }
 
+// ---- Windows: `Win32_Process` rows, as the worker's PowerShell query prints them ----
+
+export type WindowsProcesses = { procs: Proc[]; args: Map<number, string> }
+
+/** Rows of `{ pid, ppid, memory, cpuMs, ageMs, name, args }`; one row alone may arrive as an object.
+ *  CPU is the share of one core over the process's life, as Linux `ps` reports it. Windows reuses
+ *  pids, so a parent younger than its child is a stale link and is dropped. */
+export function parseWindowsProcesses(output: unknown): WindowsProcesses {
+  const rows = Array.isArray(output) ? output : output && typeof output === 'object' ? [output] : []
+  const procs: Proc[] = []
+  const args = new Map<number, string>()
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const { pid, ppid, memory, cpuMs, ageMs, name, args: commandLine } = row as Record<string, unknown>
+    if (!isCount(pid) || !isCount(ppid) || !isCount(memory) || !isCount(cpuMs) || !isCount(ageMs) || typeof name !== 'string') continue
+    procs.push({ pid, ppid, memory, cpu: ageMs > 0 ? (cpuMs / ageMs) * 100 : 0, elapsedMs: ageMs, name: name.replace(/\.exe$/i, '') })
+    args.set(pid, typeof commandLine === 'string' ? commandLine : '')
+  }
+  const byPid = new Map(procs.map((proc) => [proc.pid, proc]))
+  for (const proc of procs) {
+    const parent = byPid.get(proc.ppid)
+    if (parent && parent.elapsedMs < proc.elapsedMs) proc.ppid = 0
+  }
+  return { procs, args }
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
 /** Login shells: never the process doing the work, nor the app hosting it. */
-const SHELLS: Record<string, true> = { login: true, sh: true, bash: true, zsh: true, fish: true, nu: true, dash: true }
+const SHELLS: Record<string, true> = {
+  login: true,
+  sh: true,
+  bash: true,
+  zsh: true,
+  fish: true,
+  nu: true,
+  dash: true,
+  cmd: true,
+  powershell: true,
+  pwsh: true
+}
+
+function isShell(name: string): boolean {
+  return SHELLS[name.replace(/^-/, '').toLowerCase()] === true
+}
+
 const TOP_PROCESSES = 3
 
 export type ProcessTree = { count: number; top: ProcessInfo[]; cpu: number; memory: number }
@@ -138,7 +184,7 @@ export function processTree(children: Map<number, Proc[]>, root: number): Proces
     }
   }
   const top = found
-    .filter((proc) => SHELLS[proc.name.replace(/^-/, '')] !== true)
+    .filter((proc) => !isShell(proc.name))
     .sort((a, b) => b.cpu - a.cpu || b.memory - a.memory)
     .slice(0, TOP_PROCESSES)
     .map(({ pid, name, cpu, memory }) => ({ pid, name, cpu, memory }))
@@ -179,7 +225,7 @@ const AGENT_COMMANDS: Record<string, true> = {
 }
 
 export function isAgentCommand(name: string): boolean {
-  return AGENT_COMMANDS[name] === true
+  return AGENT_COMMANDS[name.toLowerCase()] === true
 }
 
 /** Agent processes outside Orca: not under any of `inside` (Orca itself and its terminals), and not
@@ -202,7 +248,7 @@ export function findStrays(procs: readonly Proc[], children: Map<number, Proc[]>
     let nested = false
     for (let parent = byPid.get(proc.ppid); parent && parent.pid > 1; parent = byPid.get(parent.ppid)) {
       if (isAgentCommand(parent.name)) nested = true
-      if (!host && SHELLS[parent.name.replace(/^-/, '')] !== true) host = parent.name
+      if (!host && !isShell(parent.name)) host = parent.name
     }
     if (nested) continue
     const tree = processTree(children, proc.pid)
@@ -236,15 +282,24 @@ export function isHelperProcess(commandLine: string): boolean {
 }
 
 /** Orca's own process trees: the app the worker runs in, and Orca's detached hosts such as
- *  `Orca Agents`, which own the terminals. Agents under them are Orca's, measured or not. */
+ *  `Orca Agents`, which own the terminals. Agents under them are Orca's, measured or not.
+ *  Once the walk up reaches Orca it stays within Orca, so it never climbs into whatever launched
+ *  it (Explorer on Windows, which would take every other terminal with it). A detached host's
+ *  parent is gone (pid 1 on macOS and Linux, a dead pid on Windows) or is not Orca. */
 export function orcaRoots(procs: readonly Proc[], workerPid: number): number[] {
   const byPid = new Map<number, Proc>()
   for (const proc of procs) byPid.set(proc.pid, proc)
+  const isOrca = (proc: Proc | undefined): boolean => proc !== undefined && ORCA_NAME.test(proc.name)
   let app = byPid.get(workerPid)
-  while (app && app.ppid > 1 && byPid.has(app.ppid)) app = byPid.get(app.ppid)
-  const hosts = procs.filter((proc) => proc.ppid <= 1 && /^orca\b/i.test(proc.name)).map((proc) => proc.pid)
+  for (let parent = app && byPid.get(app.ppid); app && app.ppid > 1 && parent; parent = byPid.get(app.ppid)) {
+    if (isOrca(app) && !isOrca(parent)) break
+    app = parent
+  }
+  const hosts = procs.filter((proc) => isOrca(proc) && (proc.ppid <= 1 || !isOrca(byPid.get(proc.ppid)))).map((proc) => proc.pid)
   return [...new Set(app ? [app.pid, ...hosts] : hosts)]
 }
+
+const ORCA_NAME = /^orca\b/i
 
 // ---- Plugin API reads ----
 
@@ -459,6 +514,9 @@ export function alertsFor(
 
 export type StatusBarState = { text: string; tone: 'neutral' | 'accent' | 'warning' | 'danger'; tooltip: string }
 
+/** Orca refuses a longer status bar tooltip, and one long line used to fail every sample. */
+const MAX_TOOLTIP = 256
+
 export function statusBarFor(snapshot: PulseSnapshot, settings: PulseSettings): StatusBarState {
   const { totals } = snapshot
   const overLimit = settings.memoryAlertBytes > 0 && snapshot.rows.some((row) => (row.memory ?? 0) > settings.memoryAlertBytes)
@@ -480,7 +538,8 @@ export function statusBarFor(snapshot: PulseSnapshot, settings: PulseSettings): 
       : []),
     ...(snapshot.error ? [snapshot.error] : [])
   ]
-  return { text, tone, tooltip: lines.join('\n') }
+  const tooltip = lines.join('\n')
+  return { text, tone, tooltip: tooltip.length <= MAX_TOOLTIP ? tooltip : `${tooltip.slice(0, MAX_TOOLTIP - 3)}...` }
 }
 
 // ---- JSON helpers ----
@@ -490,6 +549,16 @@ export function cliFailure(output: unknown): string | null {
   if (field(output, 'ok') === true) return null
   const reason = field(field(output, 'error'), 'message')
   return typeof reason === 'string' ? reason : 'orca answered without ok'
+}
+
+const MAX_ERROR = 200
+
+/** A failed command's stderr in one line: the line naming the error, as a Node stack trace has it,
+ *  else the first; at most MAX_ERROR characters. '' for no output. */
+export function errorLine(stderr: string): string {
+  const lines = stderr.split('\n').map((line) => line.trim()).filter(Boolean)
+  const line = lines.find((candidate) => /^\w*Error\b/.test(candidate)) ?? lines[0] ?? ''
+  return line.length <= MAX_ERROR ? line : `${line.slice(0, MAX_ERROR - 3)}...`
 }
 
 function field(value: unknown, key: string): unknown {

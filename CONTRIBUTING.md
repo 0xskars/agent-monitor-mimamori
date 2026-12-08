@@ -8,7 +8,7 @@ Everyone taking part, in issues, pull requests and discussions, follows the [Cod
 
 - [Orca](https://orca.dev) 1.4.274 or newer, with its `orca` CLI.
 - Node.js, for `npx` (type checking only; the plugin itself has no build step and no dependencies).
-- macOS or Linux: RAM and CPU come from `orca` and `/bin/ps`.
+- macOS, Linux or Windows: RAM and CPU come from `orca`, and process trees from `/bin/ps` (a PowerShell query on Windows).
 
 ## Setup
 

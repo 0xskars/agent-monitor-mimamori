@@ -16,6 +16,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - The light screenshots in the README and the plugin directory showed the panel in its dark theme.
+- RAM and CPU on Windows: the worker runs the `orca` CLI Orca ships with, where a bare `orca` started `Orca.exe` as Node and failed every sample ([#1](https://github.com/0xskars/agent-monitor-mimamori/issues/1)).
+- A long error no longer fails every sample: the status bar tooltip stays within Orca's 256-character limit, and a failed command shows the line naming its error instead of a stack trace.
+- Agents outside Orca, process trees and **Quit** on Windows, from a PowerShell process query in place of `ps`.
 
 ## [0.1.1] - 2026-12-07
 

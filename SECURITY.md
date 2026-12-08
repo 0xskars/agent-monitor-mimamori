@@ -12,11 +12,11 @@ Agent Monitor Mimamori is a `trusted-worker` plugin: its worker runs as a Node.j
 
 What it runs:
 
-- `orca diagnostics memory --json` and `orca terminal list --json` every few seconds, for RAM and CPU per terminal. The CLI is `ORCA_CLI_COMMAND` when Orca sets it, else `orca` (`orca-ide` on Linux) from `PATH`.
-- `/bin/ps`, for the processes under each terminal and for agents running outside Orca.
+- `orca diagnostics memory --json` and `orca terminal list --json` every few seconds, for RAM and CPU per terminal. The CLI is `ORCA_CLI_COMMAND` when Orca sets it, else the one Orca ships in its own `resources/bin`, else `orca` (`orca-ide` on Linux) from `PATH`.
+- `/bin/ps`, for the processes under each terminal and for agents running outside Orca. On Windows, one `Get-CimInstance Win32_Process` query through `powershell.exe` instead, and `Get-Process` before **Quit**.
 - `orca terminal close --terminal <id>`, only after you press **Close** twice, and only for a terminal the panel shows.
 
-What it can end: with **Agents outside Orca** on (the default), **Quit** sends `SIGTERM` to an agent CLI the panel lists (after two presses), the same signal closing its window would send. It checks the process is still that agent first.
+What it can end: with **Agents outside Orca** on (the default), **Quit** sends `SIGTERM` to an agent CLI the panel lists (after two presses), the same signal closing its window would send; Windows has no such signal, so there it ends the process outright. It checks the process is still that agent first.
 
 What it observes: the `agent.tool.before` and `agent.tool.after` hooks, to show subagents and the running tool. It never blocks or changes a call. Tool names and the first line of a subagent's description are kept in memory for the panel and dropped when the terminal closes; nothing from them is logged, stored or sent anywhere.
 

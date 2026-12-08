@@ -8,13 +8,27 @@ declare module 'node:child_process' {
   ): unknown
 }
 
+declare module 'node:fs' {
+  export function existsSync(path: string): boolean
+}
+
 declare module 'node:os' {
   export function cpus(): readonly unknown[]
 }
 
+declare module 'node:path' {
+  export function dirname(path: string): string
+  export function join(...parts: string[]): string
+}
+
 declare const process: {
   readonly env: Record<string, string | undefined>
+  readonly execPath: string
   readonly platform: string
   readonly pid: number
   kill(pid: number, signal: 'SIGTERM'): true
+}
+
+declare const Buffer: {
+  from(text: string, encoding: 'utf16le'): { toString(encoding: 'base64'): string }
 }
