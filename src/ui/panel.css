@@ -1,4 +1,5 @@
-/* Colours come from Orca's theme (--orca-*); only the two series and the status hues are ours. */
+/* Colours come from Orca's theme (--orca-*); only the two series and the status hues are ours.
+   With Theme set to Light or Dark in the panel, data-theme on <html> swaps in our own palette. */
 
 :root {
   --memory: #5b6cf0;
@@ -6,18 +7,22 @@
   --working: #1f9d63;
   --waiting: #c98410;
   --sub: #7b5ce0;
-  --fg: var(--orca-foreground);
-  --muted: var(--orca-muted-foreground);
-  --faint: color-mix(in srgb, var(--orca-muted-foreground) 72%, transparent);
-  --hairline: color-mix(in srgb, var(--orca-foreground) 8%, transparent);
-  --wash: color-mix(in srgb, var(--orca-foreground) 4%, transparent);
-  --wash-strong: color-mix(in srgb, var(--orca-foreground) 7%, transparent);
+  --bg: var(--orca-background);
+  --ink: var(--orca-foreground);
+  --ink-muted: var(--orca-muted-foreground);
+  --fg: var(--ink);
+  --muted: var(--ink-muted);
+  --faint: color-mix(in srgb, var(--ink-muted) 72%, transparent);
+  --hairline: color-mix(in srgb, var(--ink) 8%, transparent);
+  --wash: color-mix(in srgb, var(--ink) 4%, transparent);
+  --wash-strong: color-mix(in srgb, var(--ink) 7%, transparent);
   --radius: var(--orca-radius, 6px);
   --pad: 14px;
   color-scheme: light;
 }
 
-html.dark {
+html.dark,
+html[data-theme='dark'] {
   --memory: #8b98ff;
   --cpu: #3dd6c3;
   --working: #45c98b;
@@ -26,13 +31,31 @@ html.dark {
   color-scheme: dark;
 }
 
+html[data-theme='dark'] {
+  --bg: #111113;
+  --ink: #ececf0;
+  --ink-muted: #9b9ba5;
+}
+
+html[data-theme='light'] {
+  --memory: #5b6cf0;
+  --cpu: #0f9f8f;
+  --working: #1f9d63;
+  --waiting: #c98410;
+  --sub: #7b5ce0;
+  --bg: #ffffff;
+  --ink: #1f1f23;
+  --ink-muted: #6b6b74;
+  color-scheme: light;
+}
+
 * {
   box-sizing: border-box;
 }
 
 body {
   margin: 0;
-  background: var(--orca-background);
+  background: var(--bg);
   color: var(--fg);
   font: 12.5px/1.45 var(--orca-font-sans, system-ui, sans-serif);
   -webkit-font-smoothing: antialiased;
@@ -504,7 +527,7 @@ button.stat:disabled {
 }
 
 .segment.on {
-  background: var(--orca-background);
+  background: var(--bg);
   color: var(--fg);
   font-weight: 500;
   box-shadow:

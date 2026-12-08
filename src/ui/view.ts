@@ -38,6 +38,15 @@ export const FILTERS: readonly StatusFilter[] = ['working', 'waiting', 'idle']
 
 type SettingValue = number | string | boolean
 
+export type ThemeKey = 'auto' | 'light' | 'dark'
+
+/** The panel's own look: Auto follows Orca's theme; Light and Dark keep it whatever Orca shows. */
+export const THEMES: readonly { key: ThemeKey; label: string }[] = [
+  { key: 'auto', label: 'Auto' },
+  { key: 'light', label: 'Light' },
+  { key: 'dark', label: 'Dark' }
+]
+
 /** The plugin's settings as the panel offers them: a few common choices each, so no typing. The same
  *  keys stay editable in Orca's Settings → Plugins, where any value in range is allowed. */
 export const SETTINGS: readonly {
@@ -143,6 +152,8 @@ export type ViewState = {
   range: RangeKey
   /** The plugin's settings while the settings view is open, else null. */
   settings: Readonly<Record<string, unknown>> | null
+  /** Light, dark, or Orca's theme; kept by this panel, not in Orca's settings. */
+  theme: ThemeKey
 }
 
 const STATE_LABEL: Record<string, string> = {
@@ -277,8 +288,15 @@ function settingsView(view: ViewState): string {
       <div class="segmented" role="group" aria-label="${setting.label}">${buttons}</div>
     </li>`
   }).join('')
+  const themes = THEMES.map(
+    (option) => `<button class="segment${option.key === view.theme ? ' on' : ''}" data-action="theme" data-value="${option.key}" aria-pressed="${option.key === view.theme}">${option.label}</button>`
+  ).join('')
+  const theme = `<li class="setting">
+      <div class="setting-text"><span>Theme</span><span class="faint">Auto follows Orca's theme.</span></div>
+      <div class="segmented" role="group" aria-label="Theme">${themes}</div>
+    </li>`
   return `<section class="settings" aria-label="Settings">
-    <ul class="setting-list" role="list">${rows}</ul>
+    <ul class="setting-list" role="list">${theme}${rows}</ul>
     <p class="faint small">Saved as you press. Orca's Settings → Plugins → Agent Monitor Mimamori has the same settings with any value.</p>
     <div class="actions"><button class="text-button" data-action="settings">Done</button></div>
   </section>`

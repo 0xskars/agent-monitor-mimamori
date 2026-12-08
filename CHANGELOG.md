@@ -2,6 +2,16 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- A theme choice in the panel's settings: Auto follows Orca's theme, Light and Dark keep the panel light or dark whatever Orca shows.
+
+### Fixed
+
+- The light screenshots in the README and the plugin directory showed the panel in its dark theme.
+
 ## [0.1.1] - 2026-12-07
 
 ### Added

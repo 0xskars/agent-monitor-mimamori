@@ -1,7 +1,7 @@
 // The sidebar panel: mirrors the worker's snapshots and history, and sends its few actions back.
 import { recordSample } from '../history'
 import type { PulseHistory, PulseSnapshot } from '../protocol'
-import { FILTERS, IDLE, quitKey, RANGES, renderPanel, SETTINGS, SORTS, type ViewState } from './view'
+import { FILTERS, IDLE, quitKey, RANGES, renderPanel, SETTINGS, SORTS, THEMES, type ViewState } from './view'
 
 const CONFIRM_MS = 4000
 const CONFIRM_DELAY_MS = 400
@@ -20,12 +20,20 @@ const view: ViewState & { expanded: Set<string>; closing: Set<string> } = {
   notice: null,
   outsideOpen: false,
   range: '15m',
-  settings: null
+  settings: null,
+  theme: 'auto'
 }
 let confirmTimer: number | undefined
 let armedAt = 0
 
 restoreView()
+applyTheme()
+
+/** Auto leaves Orca's colours; Light or Dark sets data-theme, which panel.css answers with its own. */
+function applyTheme(): void {
+  if (view.theme === 'auto') delete document.documentElement.dataset.theme
+  else document.documentElement.dataset.theme = view.theme
+}
 
 function paint(): void {
   // Keep keyboard focus on the control a person used across the full repaint.
@@ -90,7 +98,10 @@ function accept(next: PulseSnapshot): void {
 
 function saveView(): void {
   try {
-    localStorage.setItem(VIEW_KEY, JSON.stringify({ sort: view.sort, agentsOnly: view.agentsOnly, outsideOpen: view.outsideOpen, range: view.range }))
+    localStorage.setItem(
+      VIEW_KEY,
+      JSON.stringify({ sort: view.sort, agentsOnly: view.agentsOnly, outsideOpen: view.outsideOpen, range: view.range, theme: view.theme })
+    )
   } catch {
     // A frame without storage forgets the choice on reload.
   }
@@ -179,6 +190,15 @@ root.addEventListener('click', (event) => {
       paint()
       return
     }
+    case 'theme': {
+      const theme = THEMES.find((option) => option.key === target.dataset.value)?.key
+      if (!theme) return
+      view.theme = theme
+      applyTheme()
+      saveView()
+      paint()
+      return
+    }
     case 'quit': {
       const pid = Number(target.dataset.value)
       if (!Number.isInteger(pid) || !confirm(quitKey(pid), event)) return
@@ -198,6 +218,8 @@ function restoreView(): void {
     if (sort) view.sort = sort
     if ('agentsOnly' in saved && typeof saved.agentsOnly === 'boolean') view.agentsOnly = saved.agentsOnly
     if ('outsideOpen' in saved && typeof saved.outsideOpen === 'boolean') view.outsideOpen = saved.outsideOpen
+    const theme = 'theme' in saved ? THEMES.find((option) => option.key === saved.theme)?.key : undefined
+    if (theme) view.theme = theme
     const range = 'range' in saved ? RANGES.find((option) => option.key === saved.range)?.key : undefined
     if (range) view.range = range
   } catch {

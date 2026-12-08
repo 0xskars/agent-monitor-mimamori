@@ -63,7 +63,8 @@ const VIEW: ViewState = {
   notice: null,
   outsideOpen: false,
   range: '15m',
-  settings: null
+  settings: null,
+  theme: 'auto'
 }
 
 test('sorts by the chosen column and hides plain terminals when asked', () => {
@@ -177,6 +178,9 @@ test('the settings view presses the saved choice, shows a value set elsewhere, a
   assert.match(html, /data-key="sample.seconds" data-value="5" aria-pressed="true">/, 'an unset setting shows its default')
   assert.match(html, /data-key="close.method" data-value="&#34;cli&#34;" aria-pressed="true">Background</)
   assert.ok(!html.includes('data-action="range"'), 'the chart range waits until settings close')
+  assert.match(html, /data-action="theme" data-value="auto" aria-pressed="true">Auto</, 'the theme follows Orca until one is picked')
+  const dark = renderPanel(null, {}, { ...VIEW, settings: {}, theme: 'dark' }, NOW)
+  assert.match(dark, /data-action="theme" data-value="dark" aria-pressed="true">Dark</)
 })
 
 test('a memory chart frames the values, so a small change is visible but noise stays flat', () => {
