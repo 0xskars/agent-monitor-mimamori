@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-monitor-mimamori",
   "name": "Agent Monitor Mimamori",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Agent monitor for Orca: status, RAM, CPU, tokens and subagents of every session, with charts, alerts and a quick close for stale ones.",
   "author": {
     "name": "0xskars"
