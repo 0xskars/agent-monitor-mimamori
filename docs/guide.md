@@ -51,7 +51,7 @@ Notifications fire once when a session goes over **Alert above RAM** (it re-arms
 
 Press the sliders button at the top right of the panel. Each setting offers a few common choices and is saved as you press it; **Done** goes back to your agents. Orca's **Settings → Plugins → Agent Monitor Mimamori** holds the same settings and takes any value in range, which the panel then shows as one more choice.
 
-**Theme** is the panel's own: **Auto** follows Orca's theme, **Light** and **Dark** keep the panel light or dark whatever Orca shows. It is remembered by the panel and is not one of Orca's settings.
+The sun or moon button beside it flips the panel between light and dark in one press. **Theme** in the settings holds the same choice and adds **Auto**, which follows Orca's theme again. It is the panel's own, remembered with it, and not one of Orca's settings. Hover the title to see when the panel last sampled; **Sample now** is in Orca's command palette.
 
 | Setting | Default | |
 | --- | --- | --- |

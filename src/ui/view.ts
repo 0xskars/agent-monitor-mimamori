@@ -250,20 +250,21 @@ export function visibleRows(rows: readonly PulseRow[], view: Pick<ViewState, 'so
   return shown.sort(compare[view.sort])
 }
 
-/** The title, when it last sampled, the chart range and Sample now, and the settings button. */
+/** The title (its tooltip says when it last sampled), the chart range, a light/dark switch and the
+ *  settings button. Sampling runs on its own; Sample now stays a command in Orca's palette. */
 function header(snapshot: PulseSnapshot | null, view: ViewState, now: number): string {
   const open = view.settings !== null
-  const sampled = open ? 'Settings' : snapshot ? `Updated ${formatDuration(now - snapshot.at)} ago` : 'Starting'
+  const sampled = snapshot ? `Updated ${formatDuration(now - snapshot.at)} ago` : 'Starting'
   const ranges = snapshot && !open
     ? `<div class="segmented range" role="group" aria-label="Chart range">${RANGES.map(
         (option) => `<button class="segment${option.key === view.range ? ' on' : ''}" data-action="range" data-value="${option.key}" aria-pressed="${option.key === view.range}">${option.label}</button>`
       ).join('')}</div>`
     : ''
-  const sample = open ? '' : `<button class="icon-button" data-action="sample" aria-label="Sample now" title="Sample now">${ICON.refresh}</button>`
   return `<header class="head">
-    <div class="head-text"><h1>Agent Monitor Mimamori</h1><span class="faint">${sampled}</span></div>
+    <div class="head-text"><h1 title="${sampled}">Agent Monitor Mimamori</h1>${open ? '<span class="faint">Settings</span>' : ''}</div>
     <div class="head-actions">
-      ${ranges}${sample}
+      ${ranges}
+      <button class="icon-button theme-switch" data-action="theme-switch" aria-label="Light or dark" title="Light or dark">${ICON.sun}${ICON.moon}</button>
       <button class="icon-button${open ? ' on' : ''}" data-action="settings" aria-label="Settings" aria-pressed="${open}" title="Settings">${ICON.settings}</button>
     </div>
   </header>`
@@ -480,8 +481,9 @@ function details(row: PulseRow, span: Span, view: ViewState, snapshot: PulseSnap
 }
 
 const ICON = {
-  refresh:
-    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 3.5v3h-3" /><path d="M2.5 12.5v-3h3" /><path d="M12.9 6.5A5 5 0 0 0 3.6 5.2M3.1 9.5a5 5 0 0 0 9.3 1.3" /></svg>',
+  // Both draw; panel.css shows the sun on a dark panel (press for light) and the moon on a light one.
+  sun: '<svg class="sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1" /></svg>',
+  moon: '<svg class="moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.5 5.5 0 0 1 6.4 2.5a5.5 5.5 0 1 0 7.1 7.1z" /></svg>',
   agents:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" /><path d="M2 13c.4-2.2 2-3.4 4-3.4s3.6 1.2 4 3.4" /><circle cx="11.2" cy="6.2" r="1.7" /><path d="M11 9.8c1.6 0 2.7.9 3 2.6" /></svg>',
   open: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3H13v3.5" /><path d="M13 3 7.5 8.5" /><path d="M11.5 9.5V13h-8.5V4.5H6.5" /></svg>',

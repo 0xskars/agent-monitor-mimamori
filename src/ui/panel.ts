@@ -170,9 +170,15 @@ root.addEventListener('click', (event) => {
       )
       return
     }
-    case 'sample':
-      orca.plugin.request('pulse.sample').then(accept, report)
+    case 'theme-switch': {
+      // Flip whatever the panel shows now: Orca's theme under Auto, else the forced one.
+      const dark = view.theme === 'dark' || (view.theme === 'auto' && document.documentElement.classList.contains('dark'))
+      view.theme = dark ? 'light' : 'dark'
+      applyTheme()
+      saveView()
+      paint()
       return
+    }
     case 'focus':
       orca.plugin.request('pulse.focus', { handle }).then((result) => {
         if (!result.focused) report(new Error('Orca did not move to that terminal.'))

@@ -184,6 +184,18 @@ h1 {
   height: 14px;
 }
 
+/* The light/dark switch shows where a press goes: the sun on a dark panel, the moon on a light one. */
+.theme-switch .sun,
+html.dark:not([data-theme='light']) .theme-switch .moon,
+html[data-theme='dark'] .theme-switch .moon {
+  display: none;
+}
+
+html.dark:not([data-theme='light']) .theme-switch .sun,
+html[data-theme='dark'] .theme-switch .sun {
+  display: block;
+}
+
 /* ---- Cards ---- */
 
 .cards {

@@ -6,7 +6,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- A theme choice in the panel's settings: Auto follows Orca's theme, Light and Dark keep the panel light or dark whatever Orca shows.
+- Light or dark in one press: a sun/moon button in the panel's header, and a Theme row in its settings with Auto to follow Orca's theme again.
+
+### Changed
+
+- A calmer header: the last sample time moved to the title's tooltip, and Sample now to Orca's command palette only.
 
 ### Fixed
 
