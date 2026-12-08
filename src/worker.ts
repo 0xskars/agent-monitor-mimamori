@@ -9,6 +9,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { ActivityTracker } from './activity'
 import { recordSample } from './history'
 import {
+  agentFromCommandLine,
   alertsFor,
   applyStatus,
   buildRows,
@@ -17,8 +18,8 @@ import {
   cliFailure,
   errorLine,
   findStrays,
-  isAgentCommand,
   isHelperProcess,
+  isScriptHost,
   isWatched,
   machineCpu,
   nextSampleDelay,
@@ -30,10 +31,13 @@ import {
   parseTerminals,
   PS_FORMAT,
   readSettings,
+  recentCpu,
+  scriptHostsOutside,
   statusBarFor,
   totalsOf,
   type AlertMemory,
   type CliTerminal,
+  type CpuSample,
   type CpuTimes,
   type Proc,
   type PulseSettings,
@@ -94,6 +98,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   const alerted: AlertMemory = { memory: new Set(), waiting: new Set() }
   /** The machine's core times at the last sample, so the next one reads CPU over the interval. */
   let coresBefore: CpuTimes | null = null
+  /** Recent process CPU times, so each process reads CPU over the last few seconds. */
+  let cpuSamples: CpuSample[] = []
   let snapshot: PulseSnapshot | null = null
   let sessions = new Map<string, SessionInfo>()
   let sessionsAt = 0
@@ -165,7 +171,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       readWorkspaces(),
       runJson(['diagnostics', 'memory', '--json']).then(parseSweep).then(ok, failed<Sweep>),
       runJson(['terminal', 'list', '--json']).then(parseTerminals).then(ok, failed<Map<string, CliTerminal>>),
-      readProcessTable(now).then(ok, failed<ProcessTable>),
+      readProcessTable(now, (procs) => (cpuSamples = recentCpu(procs, cpuSamples, now))).then(ok, failed<ProcessTable>),
       readSessions(now)
     ])
     const rows = buildRows({
@@ -184,7 +190,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (config.showStrays && ps.value) {
       const { procs, children } = ps.value
       const terminalPids = [...(sweep.value?.ptys.values() ?? [])].map((usage) => usage.pid)
-      strays = await withoutHelpers(ps.value.args, findStrays(procs, children, [...orcaRoots(procs, process.pid), ...terminalPids], now))
+      const inside = [...orcaRoots(procs, process.pid), ...terminalPids]
+      const hosts = scriptHostsOutside(procs, children, inside)
+      // Windows read every command line with the table; elsewhere one `ps` reads the script hosts'.
+      const args = ps.value.args ?? (await readArgs(hosts))
+      const scripts = new Map<number, string>()
+      for (const pid of hosts) {
+        const agent = agentFromCommandLine(args.get(pid) ?? '')
+        if (agent) scripts.set(pid, agent)
+      }
+      strays = await withoutHelpers(args, findStrays(procs, children, inside, now, scripts))
     }
     const next: PulseSnapshot = {
       at: now,
@@ -274,7 +289,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function quit(pid: number): Promise<{ quit: boolean }> {
     const stray = snapshot?.strays.find((candidate) => candidate.pid === pid)
     if (!stray) throw new Error('Not an agent this panel shows')
-    if (!isAgentCommand(await currentCommand(pid))) throw new Error(`${stray.agent} (pid ${pid}) has already exited`)
+    if (!(await stillRuns(pid, stray.agent))) throw new Error(`${stray.agent} (pid ${pid}) has already exited`)
     process.kill(pid, 'SIGTERM')
     void sample().catch((error) => orca.log(`sample failed: ${message(error)}`))
     return { quit: true }
@@ -341,21 +356,30 @@ function failed<T>(error: unknown): Outcome<T> {
   return { value: null, error: message(error) }
 }
 
-/** Drops agents' own background helpers, which `comm` alone cannot tell from sessions. */
-async function withoutHelpers(known: Map<number, string> | undefined, strays: Stray[]): Promise<Stray[]> {
-  if (strays.length === 0) return strays
-  const args = known ?? parseArgs(await run('/bin/ps', ['-o', 'pid=,args=', '-p', strays.map((stray) => stray.pid).join(',')]).catch(() => ''))
-  return strays.filter((stray) => !isHelperProcess(args.get(stray.pid) ?? ''))
+/** Drops agents' own background helpers, which `comm` alone cannot tell from sessions. `known` holds
+ *  the command lines already read; one `ps` call reads the rest. */
+async function withoutHelpers(known: ReadonlyMap<number, string>, strays: Stray[]): Promise<Stray[]> {
+  const read = await readArgs(strays.map((stray) => stray.pid).filter((pid) => !known.has(pid)))
+  return strays.filter((stray) => !isHelperProcess(known.get(stray.pid) ?? read.get(stray.pid) ?? ''))
 }
 
-async function readProcessTable(now: number): Promise<ProcessTable> {
+/** `ps -o pid=,args=` for `pids`: no call when there are none, and none read when it fails. */
+async function readArgs(pids: readonly number[]): Promise<Map<number, string>> {
+  if (pids.length === 0) return new Map()
+  return parseArgs(await run('/bin/ps', ['-o', 'pid=,args=', '-p', pids.join(',')]).catch(() => ''))
+}
+
+/** `fresh` sees each newly read table, not a reused one, before its tree is built. */
+async function readProcessTable(now: number, fresh: (procs: Proc[]) => void): Promise<ProcessTable> {
   if (process.platform === 'win32') {
     if (windowsTable && now - windowsTable.at < PROCESS_TABLE_EVERY_MS) return windowsTable.table
     const { procs, args } = parseWindowsProcesses(JSON.parse(await runPowerShell(WINDOWS_PROCESSES)))
+    fresh(procs)
     windowsTable = { at: now, table: { procs, children: childrenByParent(procs), args } }
     return windowsTable.table
   }
   const procs = parsePs(await run('/bin/ps', ['-A', '-o', PS_FORMAT]))
+  fresh(procs)
   return { procs, children: childrenByParent(procs) }
 }
 
@@ -367,6 +391,23 @@ async function currentCommand(pid: number): Promise<string> {
   }
   const current = (await run('/bin/ps', ['-o', 'comm=', '-p', String(pid)]).catch(() => '')).trim()
   return current.slice(current.lastIndexOf('/') + 1)
+}
+
+/** Whether `pid` still runs `agent`: a native CLI by its name, a script host by its command line now. */
+async function stillRuns(pid: number, agent: string): Promise<boolean> {
+  const name = await currentCommand(pid)
+  if (isScriptHost(name)) return agentFromCommandLine(await currentCommandLine(pid)) === agent
+  // Windows names ignore case; parseWindowsProcesses lowercased the stray's.
+  return (process.platform === 'win32' ? name.toLowerCase() : name) === agent
+}
+
+/** The full command line `pid` runs now, or '' once it has exited. */
+async function currentCommandLine(pid: number): Promise<string> {
+  if (process.platform === 'win32') {
+    const script = `(Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}").CommandLine`
+    return (await runPowerShell(script).catch(() => '')).trim()
+  }
+  return (await run('/bin/ps', ['-o', 'args=', '-p', String(pid)]).catch(() => '')).trim()
 }
 
 /** Encoded, so no quoting of the script reaches the command line. */

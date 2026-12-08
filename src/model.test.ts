@@ -59,14 +59,14 @@ const TERMINALS = {
   }
 }
 
-// `ps -A -o pid=,ppid=,rss=,%cpu=,etime=,comm=` as macOS prints it.
+// `ps -A -o pid=,ppid=,rss=,%cpu=,etime=,time=,comm=` as macOS prints it.
 const PS = [
-  '  100     1    672   0.0 07:23:44 /usr/bin/login',
-  '  101   100    900   0.0 07:23:44 -zsh',
-  '  102   101 420624   3.6 07:23:43 /Users/me/.bun/bin/omp',
-  '  103   102 210000  12.5    05:12 /usr/local/bin/tsserver node',
-  '  104   102  50000   0.1    00:02 rg',
-  '  200     1    500   0.0 1-02:00:00 login',
+  '  100     1    672   0.0 07:23:44   0:00.05 /usr/bin/login',
+  '  101   100    900   0.0 07:23:44   0:00.31 -zsh',
+  '  102   101 420624   3.6 07:23:43  12:34.56 /Users/me/.bun/bin/omp',
+  '  103   102 210000  12.5    05:12   0:39.02 /usr/local/bin/tsserver node',
+  '  104   102  50000   0.1    00:02   0:00.01 rg',
+  '  200     1    500   0.0 1-02:00:00   0:00.02 login',
   'garbage line'
 ].join('\n')
 
@@ -313,7 +313,7 @@ test('ps elapsed times parse on macOS and Linux alike', () => {
   assert.equal(parseElapsed('07:23:44'), ((7 * 60 + 23) * 60 + 44) * 1000)
   assert.equal(parseElapsed('31-20:29:01'), (((31 * 24 + 20) * 60 + 29) * 60 + 1) * 1000)
   // Linux pads the columns and prints bare command names.
-  const linux = parsePs(['      1       0  3068  0.0       00:01 bash', '      9       7  1292  0.0  2-00:00:05 sleep'].join('\n'))
+  const linux = parsePs(['      1       0  3068  0.0       00:01 00:00:00 bash', '      9       7  1292  0.0  2-00:00:05 00:00:00 sleep'].join('\n'))
   assert.deepEqual(
     linux.map((proc) => [proc.pid, proc.ppid, proc.memory, proc.name, proc.elapsedMs]),
     [
@@ -327,18 +327,18 @@ test('ps elapsed times parse on macOS and Linux alike', () => {
 // claude started (counted under claude).
 const WORLD = parsePs(
   [
-    '  500     1 400000   2.0 2-00:00:00 /Applications/Orca.app/Contents/MacOS/Orca',
-    '  501   500  90000   0.5 2-00:00:00 /Applications/Orca.app/Contents/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper',
-    '  600     1  20000   0.1 2-00:00:00 Orca Agents',
-    '  601   600    600   0.0    10:00 /usr/bin/login',
-    '  602   601    900   0.0    10:00 -zsh',
-    '  603   602 300000   5.0    09:59 omp',
-    '  700     1  80000   1.0 30-00:00:00 tmux',
-    '  701   700    900   0.0 30-00:00:00 -zsh',
-    '  702   701 250000   0.5 22-00:00:00 omp',
-    '  703   702  40000   0.2 22-00:00:00 node',
-    '  800     1 150000   0.0 3-00:00:00 claude',
-    '  801   800 120000   0.0 3-00:00:00 omp'
+    '  500     1 400000   2.0 2-00:00:00 1234:56.78 /Applications/Orca.app/Contents/MacOS/Orca',
+    '  501   500  90000   0.5 2-00:00:00 300:00.00 /Applications/Orca.app/Contents/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper',
+    '  600     1  20000   0.1 2-00:00:00   2:00.00 Orca Agents',
+    '  601   600    600   0.0    10:00   0:00.01 /usr/bin/login',
+    '  602   601    900   0.0    10:00   0:00.20 -zsh',
+    '  603   602 300000   5.0    09:59   0:30.00 omp',
+    '  700     1  80000   1.0 30-00:00:00  45:00.00 tmux',
+    '  701   700    900   0.0 30-00:00:00   0:01.00 -zsh',
+    '  702   701 250000   0.5 22-00:00:00 152:00.00 omp',
+    '  703   702  40000   0.2 22-00:00:00  60:00.00 node',
+    '  800     1 150000   0.0 3-00:00:00   0:10.00 claude',
+    '  801   800 120000   0.0 3-00:00:00   0:05.00 omp'
   ].join('\n')
 )
 
@@ -435,7 +435,7 @@ test('Windows: Orca roots stop at Orca, so agents in other terminals are outside
   const strays = findStrays(procs, childrenByParent(procs), inside, NOW)
   assert.deepEqual(
     strays.map((stray) => [stray.pid, stray.agent, stray.host, stray.processes, stray.memory]),
-    [[5002, 'Claude', 'WindowsTerminal', 2, 250_000_000]]
+    [[5002, 'claude', 'WindowsTerminal', 2, 250_000_000]]
   )
 })
 

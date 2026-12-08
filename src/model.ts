@@ -108,28 +108,39 @@ export function parseTerminals(output: unknown): Map<string, CliTerminal> {
   return terminals
 }
 
-// ---- `ps -A -o pid=,ppid=,rss=,%cpu=,etime=,comm=` ----
+// ---- `ps -A -o pid=,ppid=,rss=,%cpu=,etime=,time=,comm=` ----
 
-export const PS_FORMAT = 'pid=,ppid=,rss=,%cpu=,etime=,comm='
+/** `comm` comes last: it can hold spaces. */
+export const PS_FORMAT = 'pid=,ppid=,rss=,%cpu=,etime=,time=,comm='
 
-export type Proc = { pid: number; ppid: number; memory: number; cpu: number; elapsedMs: number; name: string }
+/** `cpu` is a share of one core; `cpuTime` the CPU time used so far, in ms. `app` marks a Windows
+ *  desktop app's process, which may share an agent CLI's name (Claude's app runs as `claude.exe`). */
+export type Proc = { pid: number; ppid: number; memory: number; cpu: number; cpuTime: number | null; elapsedMs: number; name: string; app?: boolean }
 
 export function parsePs(output: string): Proc[] {
   const procs: Proc[] = []
   for (const line of output.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s+((?:\d+-)?(?:\d+:)?\d+:\d+)\s+(.+?)\s*$/.exec(line)
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s+((?:\d+-)?(?:\d+:)?\d+:\d+)\s+((?:\d+-)?(?:\d+:)?\d+:\d+(?:\.\d+)?)\s+(.+?)\s*$/.exec(line)
     if (!match) continue
-    const command = match[6]
+    const command = match[7]
     procs.push({
       pid: Number(match[1]),
       ppid: Number(match[2]),
       memory: Number(match[3]) * 1024,
       cpu: Number(match[4]),
+      cpuTime: parseCpuTime(match[6]),
       elapsedMs: parseElapsed(match[5]),
       name: command.slice(command.lastIndexOf('/') + 1)
     })
   }
   return procs
+}
+
+/** `ps` CPU time: macOS `mm:ss.hh` (minutes unbounded), Linux `hh:mm:ss` or `dd-hh:mm:ss`. */
+export function parseCpuTime(text: string): number {
+  if (!text.includes('.')) return parseElapsed(text)
+  const [minutes, seconds] = text.split(':')
+  return Math.round((Number(minutes) * 60 + Number(seconds)) * 1000)
 }
 
 /** `ps` elapsed time: `mm:ss`, `hh:mm:ss` or `dd-hh:mm:ss`. */
@@ -147,7 +158,8 @@ export type WindowsProcesses = { procs: Proc[]; args: Map<number, string> }
 
 /** Rows of `{ pid, ppid, memory, cpuMs, ageMs, name, args }`; one row alone may arrive as an object.
  *  CPU is the share of one core over the process's life, as Linux `ps` reports it. Windows reuses
- *  pids, so a parent younger than its child is a stale link and is dropped. */
+ *  pids, so a parent younger than its child is a stale link and is dropped. Names ignore case on
+ *  Windows, so an agent CLI's is lowercased to match `isAgentCommand`, unless it is a desktop app. */
 export function parseWindowsProcesses(output: unknown): WindowsProcesses {
   const rows = Array.isArray(output) ? output : output && typeof output === 'object' ? [output] : []
   const procs: Proc[] = []
@@ -156,8 +168,12 @@ export function parseWindowsProcesses(output: unknown): WindowsProcesses {
     if (!row || typeof row !== 'object') continue
     const { pid, ppid, memory, cpuMs, ageMs, name, args: commandLine } = row as Record<string, unknown>
     if (!isCount(pid) || !isCount(ppid) || !isCount(memory) || !isCount(cpuMs) || !isCount(ageMs) || typeof name !== 'string') continue
-    procs.push({ pid, ppid, memory, cpu: ageMs > 0 ? (cpuMs / ageMs) * 100 : 0, elapsedMs: ageMs, name: name.replace(/\.exe$/i, '') })
-    args.set(pid, typeof commandLine === 'string' ? commandLine : '')
+    const line = typeof commandLine === 'string' ? commandLine : ''
+    const bare = name.replace(/\.exe$/i, '')
+    const app = WINDOWS_APP.test(line)
+    const agentName = !app && isAgentCommand(bare.toLowerCase()) ? bare.toLowerCase() : bare
+    procs.push({ pid, ppid, memory, cpu: ageMs > 0 ? (cpuMs / ageMs) * 100 : 0, cpuTime: cpuMs, elapsedMs: ageMs, name: agentName, ...(app ? { app } : {}) })
+    args.set(pid, line)
   }
   const byPid = new Map(procs.map((proc) => [proc.pid, proc]))
   for (const proc of procs) {
@@ -167,8 +183,46 @@ export function parseWindowsProcesses(output: unknown): WindowsProcesses {
   return { procs, args }
 }
 
+/** A Windows desktop app: installed per version (`…\AnthropicClaude\app-1.2.3\claude.exe`, how
+ *  Squirrel installs Electron apps) or one of an Electron app's helper processes. */
+const WINDOWS_APP = /\\app-\d[^\\]*\\|\s--type=/i
+
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+// ---- Recent CPU ----
+
+/** Each process's CPU time at one sample, by pid. */
+export type CpuSample = { at: number; times: Map<number, { cpuTime: number; startedAt: number }> }
+
+const CPU_WINDOW_MS = 30_000
+const CPU_MIN_SPAN_MS = 1000
+/** Two reads of one process's start may differ this much: `etime` is in whole seconds. */
+const START_SLACK_MS = 2000
+
+/** Sets each process's `cpu` to its share of one core since the oldest sample of it at least 1 s old
+ *  and within the last 30 s; Linux and Windows average it over the process's life, and macOS decays
+ *  it on its own schedule. Linux counts CPU time in whole seconds, hence the oldest sample rather than
+ *  the last. A process without one keeps the `cpu` it came with. Returns the samples to keep, oldest
+ *  first, this one included. */
+export function recentCpu(procs: Proc[], samples: readonly CpuSample[], now: number): CpuSample[] {
+  const kept = samples.filter((sample) => now - sample.at <= CPU_WINDOW_MS)
+  const times: CpuSample['times'] = new Map()
+  for (const proc of procs) {
+    if (proc.cpuTime === null) continue
+    const startedAt = now - proc.elapsedMs
+    times.set(proc.pid, { cpuTime: proc.cpuTime, startedAt })
+    for (const sample of kept) {
+      if (now - sample.at < CPU_MIN_SPAN_MS) break
+      const then = sample.times.get(proc.pid)
+      if (!then || Math.abs(then.startedAt - startedAt) > START_SLACK_MS || then.cpuTime > proc.cpuTime) continue
+      proc.cpu = ((proc.cpuTime - then.cpuTime) / (now - sample.at)) * 100
+      break
+    }
+  }
+  kept.push({ at: now, times })
+  return kept
 }
 
 /** Login shells: never the process doing the work, nor the app hosting it. */
@@ -228,8 +282,8 @@ export function childrenByParent(procs: readonly Proc[]): Map<number, Proc[]> {
 
 // ---- Agents running outside Orca ----
 
-/** Agent CLIs that run as a process of their own name. Node-based CLIs show up as `node` and
- *  cannot be told apart, so they are not listed. */
+/** Agent CLIs that run as a process of their own name. Node-based CLIs show up as `node`; their
+ *  command line names them (`agentFromCommandLine`). */
 const AGENT_COMMANDS: Record<string, true> = {
   omp: true,
   claude: true,
@@ -244,37 +298,116 @@ const AGENT_COMMANDS: Record<string, true> = {
   aider: true
 }
 
+/** Exact names: macOS and Linux CLIs are lowercase, while desktop apps such as Claude's or Goose's
+ *  are capitalised. Windows names are normalised by `parseWindowsProcesses`. */
 export function isAgentCommand(name: string): boolean {
-  return AGENT_COMMANDS[name.toLowerCase()] === true
+  return AGENT_COMMANDS[name] === true
+}
+
+/** Runtimes that run an agent CLI as a script, showing up under their own name. */
+const SCRIPT_HOSTS: Record<string, true> = { node: true, bun: true, deno: true }
+
+export function isScriptHost(name: string): boolean {
+  return SCRIPT_HOSTS[name.toLowerCase()] === true
+}
+
+/** npm packages of agent CLIs that run as a script, by the agent each one is. */
+const AGENT_PACKAGES: Record<string, string> = {
+  '@google/gemini-cli': 'gemini',
+  '@github/copilot': 'copilot',
+  '@qwen-code/qwen-code': 'qwen',
+  '@anthropic-ai/claude-code': 'claude',
+  '@openai/codex': 'codex',
+  'opencode-ai': 'opencode',
+  '@sourcegraph/amp': 'amp'
+}
+
+/** One of `AGENT_PACKAGES` as a whole path segment or argument, such as `node_modules/@google/gemini-cli/`
+ *  or `npx @google/gemini-cli@latest`, in a lowercased command line with `/` separators. */
+const AGENT_PACKAGE = new RegExp(`(?:^|[\\s"'/:=])(${Object.keys(AGENT_PACKAGES).join('|')})(?=[\\s"'/@]|$)`)
+
+/** Agent CLIs' bin names, as the script a host runs. */
+const AGENT_SCRIPTS: Record<string, true> = {
+  gemini: true,
+  copilot: true,
+  qwen: true,
+  claude: true,
+  codex: true,
+  opencode: true,
+  amp: true,
+  'cursor-agent': true
+}
+
+/** A script host's executable at the start of a command line, quoted or not, with or without its path. */
+const HOST_PREFIX = /^\s*("?)(?:[^"]*?[/\\])??(?:node|bun|deno)(?:\.exe)?\1(?=\s|$)/i
+
+/** The agent a script host runs, from its command line: an agent's npm package anywhere in it, or an
+ *  agent's bin name as the script (the first argument after the host's flags and `run`). Without the
+ *  host up front (a rewritten process title), the program itself is the script. */
+export function agentFromCommandLine(commandLine: string): string | null {
+  const packaged = AGENT_PACKAGE.exec(commandLine.replaceAll('\\', '/').toLowerCase())
+  if (packaged) return AGENT_PACKAGES[packaged[1]]
+  const host = HOST_PREFIX.exec(commandLine)
+  for (const [, quoted, bare] of (host ? commandLine.slice(host[0].length) : commandLine).matchAll(/"([^"]*)"|(\S+)/g)) {
+    const word = quoted ?? bare
+    if (word.startsWith('-') || (host && word === 'run')) continue
+    const file = word
+      .slice(Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\')) + 1)
+      .toLowerCase()
+      .replace(/\.[cm]?[jt]s$/, '')
+    return AGENT_SCRIPTS[file] === true ? file : null
+  }
+  return null
+}
+
+/** Every process under `inside` (Orca itself and its terminals), the roots included. */
+function underRoots(children: Map<number, Proc[]>, inside: readonly number[]): Set<number> {
+  const under = new Set<number>()
+  const queue = inside.slice()
+  for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+    if (under.has(next)) continue
+    under.add(next)
+    for (const child of children.get(next) ?? []) queue.push(child.pid)
+  }
+  return under
+}
+
+/** Script hosts outside Orca: the only processes whose command line `findStrays` needs. */
+export function scriptHostsOutside(procs: readonly Proc[], children: Map<number, Proc[]>, inside: readonly number[]): number[] {
+  const excluded = underRoots(children, inside)
+  return procs.filter((proc) => isScriptHost(proc.name) && !excluded.has(proc.pid)).map((proc) => proc.pid)
 }
 
 /** Agent processes outside Orca: not under any of `inside` (Orca itself and its terminals), and not
- *  started by another agent. `host` is the app they run in (a terminal or multiplexer), or null when
- *  nothing hosts them any more. */
-export function findStrays(procs: readonly Proc[], children: Map<number, Proc[]>, inside: readonly number[], now: number): Stray[] {
+ *  started by another agent. An agent runs as its own command, or is a script host `scripts` names
+ *  (pid to agent, from `agentFromCommandLine`). `host` is the app they run in (a terminal or
+ *  multiplexer), or null when nothing hosts them any more. */
+export function findStrays(
+  procs: readonly Proc[],
+  children: Map<number, Proc[]>,
+  inside: readonly number[],
+  now: number,
+  scripts: ReadonlyMap<number, string> = new Map()
+): Stray[] {
   const byPid = new Map<number, Proc>()
   for (const proc of procs) byPid.set(proc.pid, proc)
-  const excluded = new Set<number>()
-  const queue = inside.slice()
-  for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
-    if (excluded.has(next)) continue
-    excluded.add(next)
-    for (const child of children.get(next) ?? []) queue.push(child.pid)
-  }
+  const excluded = underRoots(children, inside)
+  const agentOf = (proc: Proc): string | null => (proc.app ? null : isAgentCommand(proc.name) ? proc.name : (scripts.get(proc.pid) ?? null))
   const strays: Stray[] = []
   for (const proc of procs) {
-    if (!isAgentCommand(proc.name) || excluded.has(proc.pid)) continue
+    const agent = agentOf(proc)
+    if (!agent || excluded.has(proc.pid)) continue
     let host: string | null = null
     let nested = false
     for (let parent = byPid.get(proc.ppid); parent && parent.pid > 1; parent = byPid.get(parent.ppid)) {
-      if (isAgentCommand(parent.name)) nested = true
+      if (agentOf(parent)) nested = true
       if (!host && !isShell(parent.name)) host = parent.name
     }
     if (nested) continue
     const tree = processTree(children, proc.pid)
     strays.push({
       pid: proc.pid,
-      agent: proc.name,
+      agent,
       host,
       startedAt: now - proc.elapsedMs,
       cpu: proc.cpu + tree.cpu,
