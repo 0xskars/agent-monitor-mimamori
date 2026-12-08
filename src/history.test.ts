@@ -1,8 +1,8 @@
 import { assert, test } from 'orca/testing'
 import { MINUTES_SPAN, MINUTE, recordSample, RECENT_SPAN } from './history'
-import { TOTAL_SERIES, type PulseHistory, type PulseRow, type PulseSnapshot } from './protocol'
+import { AGENT_SERIES, TOTAL_SERIES, type PulseHistory, type PulseRow, type PulseSnapshot } from './protocol'
 
-function snapshot(at: number, rows: Pick<PulseRow, 'handle' | 'cpu' | 'memory'>[], error: string | null = null): PulseSnapshot {
+function snapshot(at: number, rows: (Pick<PulseRow, 'handle' | 'cpu' | 'memory'> & Partial<PulseRow>)[], error: string | null = null): PulseSnapshot {
   const full = rows.map((row) => ({ ...row }) as PulseRow)
   const cpu = rows.reduce((sum, row) => sum + (row.cpu ?? 0), 0)
   const memory = rows.reduce((sum, row) => sum + (row.memory ?? 0), 0)
@@ -53,4 +53,14 @@ test('terminals without metrics, and totals of a failed sweep, are not charted',
   const history: PulseHistory = {}
   recordSample(history, snapshot(1, [{ handle: 'a', cpu: null, memory: null }], 'orca not found'))
   assert.deepEqual(history, {})
+})
+
+test('the agents-only total leaves out plain terminals', () => {
+  const history: PulseHistory = {}
+  recordSample(history, snapshot(1, [
+    { handle: 'agent', cpu: 4, memory: 400, state: 'working', agent: 'omp' },
+    { handle: 'shell', cpu: 1, memory: 100, state: null, agent: null }
+  ]))
+  assert.deepEqual(history[TOTAL_SERIES].recent, { at: [1], cpu: [5], memory: [500] })
+  assert.deepEqual(history[AGENT_SERIES].recent, { at: [1], cpu: [4], memory: [400] })
 })

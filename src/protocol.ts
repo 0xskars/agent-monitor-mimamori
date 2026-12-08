@@ -90,10 +90,17 @@ export type Series = { at: number[]; cpu: number[]; memory: number[] }
  *  where the minute starts) for the last three hours. `count` is how many samples the newest minute holds. */
 export type Track = { recent: Series; minutes: Series; count: number }
 
-/** Per terminal handle, plus `TOTAL_SERIES` for every terminal together. */
+/** Per terminal handle, plus `TOTAL_SERIES` for every terminal together and `AGENT_SERIES` for the
+ *  terminals running an agent. */
 export type PulseHistory = Record<string, Track>
 
 export const TOTAL_SERIES = '*'
+export const AGENT_SERIES = '*agents'
+
+/** A terminal running an agent, as the panel's Agents scope counts it; the rest are plain shells. */
+export function isAgentRow(row: Pick<PulseRow, 'state' | 'agent'>): boolean {
+  return row.state !== null || row.agent !== null
+}
 
 export type CloseResult = { closed: string[]; failed: { handle: string; error: string }[] }
 

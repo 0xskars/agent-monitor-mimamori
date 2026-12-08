@@ -3,7 +3,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { RECENT_SPAN } from './history'
 import { totalsOf } from './model'
-import { TOTAL_SERIES, type PulseHistory, type PulseRow, type PulseSnapshot, type Subagent, type ToolActivity } from './protocol'
+import { AGENT_SERIES, isAgentRow, TOTAL_SERIES, type PulseHistory, type PulseRow, type PulseSnapshot, type Subagent, type ToolActivity } from './protocol'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -103,12 +103,16 @@ function build(now: number): { snapshot: PulseSnapshot; history: PulseHistory } 
       idle: spec.idle ?? false
     }
   })
-  const sum = (key: 'cpu' | 'memory', sample: number) => SPECS.reduce((total, spec) => total + history[spec.handle].recent[key][sample], 0)
-  history[TOTAL_SERIES] = {
-    recent: { at: at.slice(), cpu: at.map((_, sample) => sum('cpu', sample)), memory: at.map((_, sample) => sum('memory', sample)) },
-    minutes: NO_MINUTES(),
-    count: 0
+  const seriesOf = (specs: readonly Spec[]) => {
+    const sum = (key: 'cpu' | 'memory', sample: number) => specs.reduce((total, spec) => total + history[spec.handle].recent[key][sample], 0)
+    return {
+      recent: { at: at.slice(), cpu: at.map((_, sample) => sum('cpu', sample)), memory: at.map((_, sample) => sum('memory', sample)) },
+      minutes: NO_MINUTES(),
+      count: 0
+    }
   }
+  history[TOTAL_SERIES] = seriesOf(SPECS)
+  history[AGENT_SERIES] = seriesOf(SPECS.filter((spec) => isAgentRow({ state: spec.state ?? null, agent: spec.agent ?? null })))
   const totals = totalsOf(rows)
   return {
     snapshot: {

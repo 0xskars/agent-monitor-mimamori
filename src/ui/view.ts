@@ -2,7 +2,7 @@
 // tests read what a person would see.
 import { formatBytes, formatCount, formatCpu, formatDuration } from '../format'
 import { MINUTE, RECENT_SPAN } from '../history'
-import { TOTAL_SERIES, type PulseHistory, type PulseRow, type PulseSnapshot, type Series, type Track } from '../protocol'
+import { AGENT_SERIES, isAgentRow, TOTAL_SERIES, type PulseHistory, type PulseRow, type PulseSnapshot, type Series, type Track } from '../protocol'
 import { areaPath, around, fromZero, linePath, type Frame, type Scale } from './chart'
 
 export type SortKey = 'memory' | 'cpu' | 'tokens' | 'age' | 'state'
@@ -219,7 +219,7 @@ export function renderPanel(snapshot: PulseSnapshot | null, history: PulseHistor
   return [
     header(snapshot, view, now),
     snapshot.error ? `<p class="notice warning" role="status">${escape(snapshot.error)}</p>` : '',
-    charts(snapshot, history[TOTAL_SERIES], view.range),
+    charts(snapshot, history[view.agentsOnly ? AGENT_SERIES : TOTAL_SERIES], view),
     summary(snapshot, view, idle),
     view.notice ? `<p class="notice ${view.notice.tone}" role="status">${escape(view.notice.text)}</p>` : '',
     controls(view),
@@ -237,7 +237,7 @@ export function visibleRows(rows: readonly PulseRow[], view: Pick<ViewState, 'so
     idle: (row) => row.idle
   }
   const shown = rows.filter(
-    (row) => (!view.agentsOnly || row.state !== null || row.agent !== null) && (!view.filter || matches[view.filter](row))
+    (row) => (!view.agentsOnly || isAgentRow(row)) && (!view.filter || matches[view.filter](row))
   )
   const byMemory = (a: PulseRow, b: PulseRow) => (b.memory ?? -1) - (a.memory ?? -1)
   const compare: Record<SortKey, (a: PulseRow, b: PulseRow) => number> = {
@@ -303,15 +303,19 @@ function settingsView(view: ViewState): string {
   </section>`
 }
 
-/** The two cards add up every Orca terminal's process tree; beside each label, the whole machine
- *  for comparison, as the menu bar reads it. */
-function charts(snapshot: PulseSnapshot, total: Track | undefined, range: RangeKey): string {
+/** The two cards add up the terminals in the Agents or All scope the list shows, each with its whole
+ *  process tree; beside each label, the whole machine for comparison, as the menu bar reads it. */
+function charts(snapshot: PulseSnapshot, total: Track | undefined, view: ViewState): string {
   if (snapshot.error) return ''
-  const { totals, cores, machine } = snapshot
-  const span = spanOf(total, range, snapshot.at)
+  const { cores, machine } = snapshot
+  const counted = view.agentsOnly ? snapshot.rows.filter(isAgentRow) : snapshot.rows
+  const usedCpu = counted.reduce((sum, row) => sum + (row.cpu ?? 0), 0)
+  const usedMemory = counted.reduce((sum, row) => sum + (row.memory ?? 0), 0)
+  const who = view.agentsOnly ? 'Agents' : 'Terminals'
+  const span = spanOf(total, view.range, snapshot.at)
   const cpu = span.cpu.map((value) => machineCpu(value, cores))
-  const memoryFoot = snapshot.app ? `Orca itself ${formatBytes(snapshot.app.memory)}` : 'All terminals'
-  const cpuFoot = `${(totals.cpu / 100).toFixed(1)} of ${cores} cores`
+  const memoryFoot = snapshot.app ? `Orca app ${formatBytes(snapshot.app.memory)}` : `${counted.length} terminals`
+  const cpuFoot = `${(usedCpu / 100).toFixed(1)} of ${cores} cores`
   const memoryAside = machine.memory
     ? {
         text: `Machine ${Math.round((machine.memory.used / machine.memory.total) * 100)}%`,
@@ -319,9 +323,9 @@ function charts(snapshot: PulseSnapshot, total: Track | undefined, range: RangeK
       }
     : null
   const cpuAside = machine.cpu === null ? null : { text: `Machine ${formatCpu(machine.cpu)}`, title: 'Every process on this machine, as the menu bar counts it' }
-  return `<section class="cards" aria-label="All terminals">
-    ${card('memory', 'Agents RAM', memoryAside, formatBytes(totals.memory), memoryFoot, span, span.memory, around(span.memory, 256 * MIB))}
-    ${card('cpu', 'Agents CPU', cpuAside, formatCpu(machineCpu(totals.cpu, cores)), cpuFoot, span, cpu, fromZero(cpu, 10))}
+  return `<section class="cards" aria-label="${who}">
+    ${card('memory', `${who} RAM`, memoryAside, formatBytes(usedMemory), memoryFoot, span, span.memory, around(span.memory, 256 * MIB))}
+    ${card('cpu', `${who} CPU`, cpuAside, formatCpu(machineCpu(usedCpu, cores)), cpuFoot, span, cpu, fromZero(cpu, 10))}
   </section>`
 }
 

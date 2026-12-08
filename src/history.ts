@@ -1,6 +1,6 @@
 // Rolling RAM and CPU tracks, kept by the worker and mirrored by each open panel: every sample of
 // the last 15 minutes, and one average per minute for the last three hours.
-import { TOTAL_SERIES, type PulseHistory, type PulseSnapshot, type Series, type Track } from './protocol'
+import { AGENT_SERIES, isAgentRow, TOTAL_SERIES, type PulseHistory, type PulseSnapshot, type Series, type Track } from './protocol'
 
 export const MINUTE = 60_000
 /** How long every sample is kept. */
@@ -8,16 +8,24 @@ export const RECENT_SPAN = 15 * MINUTE
 /** How long minute averages are kept. */
 export const MINUTES_SPAN = 3 * 60 * MINUTE
 
-/** Appends one sample per measured terminal and the total; drops terminals that are gone. */
+/** Appends one sample per measured terminal, for every terminal together and for the agents
+ *  alone; drops terminals that are gone. */
 export function recordSample(history: PulseHistory, snapshot: PulseSnapshot): void {
-  const live = new Set<string>([TOTAL_SERIES])
+  const live = new Set<string>([TOTAL_SERIES, AGENT_SERIES])
+  let agentCpu = 0
+  let agentMemory = 0
   for (const row of snapshot.rows) {
     if (row.cpu === null || row.memory === null) continue
     live.add(row.handle)
     push(history, row.handle, snapshot.at, row.cpu, row.memory)
+    if (isAgentRow(row)) {
+      agentCpu += row.cpu
+      agentMemory += row.memory
+    }
   }
   if (snapshot.error === null) {
     push(history, TOTAL_SERIES, snapshot.at, snapshot.totals.cpu, snapshot.totals.memory)
+    push(history, AGENT_SERIES, snapshot.at, agentCpu, agentMemory)
   }
   for (const key of Object.keys(history)) if (!live.has(key)) delete history[key]
 }
