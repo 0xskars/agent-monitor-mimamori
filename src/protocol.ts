@@ -108,6 +108,7 @@ export type CloseResult = { closed: string[]; failed: { handle: string; error: s
 
 declare module 'orca' {
   interface PluginRequests {
+    'pulse.watch': { output: { ok: true } }
     'pulse.get': { output: { snapshot: PulseSnapshot | null; history: PulseHistory } }
     'pulse.sample': { output: PulseSnapshot }
     'pulse.close': { input: { handles: string[] }; output: CloseResult }

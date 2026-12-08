@@ -12,6 +12,7 @@ import {
   findStrays,
   isHelperProcess,
   machineCpu,
+  nextSampleDelay,
   orcaRoots,
   parseArgs,
   parseElapsed,
@@ -524,4 +525,11 @@ test('a chat whose session a terminal already shows gets no second row', () => {
   const sweep = { ...parseSweep(SWEEP), chats: [{ id: 'ses_1', agent: 'omp', name: 'SEED', workspaceId: null, workspace: null, cpu: 0, memory: 1 }] }
   const rows = buildRows(input({ sweep }))
   assert.equal(rows.filter((row) => row.kind === 'chat').length, 0)
+})
+
+test('samples at the chosen interval only while a panel watches', () => {
+  assert.equal(nextSampleDelay({ now: NOW, watchedAt: NOW - 10_000, sampleMs: 5000 }), 5000, 'watched within 30 s')
+  assert.equal(nextSampleDelay({ now: NOW, watchedAt: NOW - 31_000, sampleMs: 5000 }), 30_000, 'watched too long ago')
+  assert.equal(nextSampleDelay({ now: NOW, watchedAt: 0, sampleMs: 5000 }), 30_000, 'never watched')
+  assert.equal(nextSampleDelay({ now: NOW, watchedAt: 0, sampleMs: 60_000 }), 60_000, 'a longer interval is kept')
 })

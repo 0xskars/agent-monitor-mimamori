@@ -537,6 +537,23 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback
 }
 
+// ---- Cadence ----
+
+/** A panel counts as watching for this long after its last request. */
+export const WATCH_TTL_MS = 30_000
+/** How often to sample while no panel watches, unless the chosen interval is longer. */
+export const IDLE_SAMPLE_MS = 30_000
+
+/** `watchedAt` is 0 when no panel has ever asked. */
+export function isWatched(now: number, watchedAt: number): boolean {
+  return now - watchedAt < WATCH_TTL_MS
+}
+
+/** The wait before the next sample: the chosen interval while a panel watches, at least 30 s otherwise. */
+export function nextSampleDelay({ now, watchedAt, sampleMs }: { now: number; watchedAt: number; sampleMs: number }): number {
+  return isWatched(now, watchedAt) ? sampleMs : Math.max(IDLE_SAMPLE_MS, sampleMs)
+}
+
 // ---- Alerts and the status bar ----
 
 export type Alert = { title: string; body: string }

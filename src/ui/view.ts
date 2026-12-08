@@ -103,7 +103,7 @@ export const SETTINGS: readonly {
   {
     key: 'sample.seconds',
     label: 'Sample every',
-    hint: 'How often RAM and CPU are read.',
+    hint: 'How often RAM and CPU are read while the panel is open; every 30 s otherwise.',
     fallback: 5,
     unit: 's',
     choices: [

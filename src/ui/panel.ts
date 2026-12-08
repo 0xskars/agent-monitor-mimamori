@@ -6,6 +6,8 @@ import { FILTERS, IDLE, quitKey, RANGES, renderPanel, SETTINGS, SORTS, THEMES, t
 const CONFIRM_MS = 4000
 const CONFIRM_DELAY_MS = 400
 const VIEW_KEY = 'agent-monitor-mimamori.view'
+/** Well inside the worker's 30 s watch window, so it keeps sampling at the chosen interval. */
+const WATCH_EVERY_MS = 10_000
 
 const root = document.getElementById('app') as HTMLElement
 let snapshot: PulseSnapshot | null = null
@@ -246,9 +248,17 @@ function loadSettings(): void {
   }, report)
 }
 
+/** Tells the worker the panel is open; a failed heartbeat only means a slower next sample. */
+function watch(): void {
+  orca.plugin.request('pulse.watch').catch(() => {})
+}
+
 orca.settings.onDidChange(() => {
   if (view.settings) loadSettings()
 })
+
+watch()
+setInterval(watch, WATCH_EVERY_MS)
 
 orca.plugin.on('pulse.snapshot', accept)
 

@@ -19,7 +19,9 @@ import {
   findStrays,
   isAgentCommand,
   isHelperProcess,
+  isWatched,
   machineCpu,
+  nextSampleDelay,
   orcaRoots,
   parseArgs,
   parsePs,
@@ -45,6 +47,8 @@ import type { CloseResult, PulseHistory, PulseSnapshot, Stray } from './protocol
 type ProcessTable = { procs: Proc[]; children: Map<number, Proc[]>; args?: Map<number, string> }
 
 const SESSIONS_EVERY_MS = 30_000
+/** Windows reads the process table through PowerShell, most of a second of CPU, so at most this often. */
+const PROCESS_TABLE_EVERY_MS = 30_000
 const SESSION_LIMIT = 200
 const EXEC_TIMEOUT_MS = 15_000
 
@@ -81,6 +85,8 @@ const CORES = Math.max(1, cpus().length)
 const TERMINAL_HANDLE = /^term_[\w-]+$/
 
 let stop: (() => void) | null = null
+/** The last Windows process table and when it was read. */
+let windowsTable: { at: number; table: ProcessTable } | null = null
 
 export default function activate(orca: OrcaWorkerApi): void {
   const tracker = new ActivityTracker()
@@ -92,7 +98,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   let sessions = new Map<string, SessionInfo>()
   let sessionsAt = 0
   let running: Promise<PulseSnapshot> | null = null
+  /** The pending sample, set only while the loop waits for it. */
   let timer: number | undefined
+  /** When a panel last asked for anything; 0 until one does. */
+  let watchedAt = 0
   let stopped = false
 
   async function settings(): Promise<PulseSettings> {
@@ -156,7 +165,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       readWorkspaces(),
       runJson(['diagnostics', 'memory', '--json']).then(parseSweep).then(ok, failed<Sweep>),
       runJson(['terminal', 'list', '--json']).then(parseTerminals).then(ok, failed<Map<string, CliTerminal>>),
-      readProcessTable().then(ok, failed<ProcessTable>),
+      readProcessTable(now).then(ok, failed<ProcessTable>),
       readSessions(now)
     ])
     const rows = buildRows({
@@ -205,6 +214,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function loop(): Promise<void> {
+    timer = undefined
     try {
       await sample()
     } catch (error) {
@@ -212,7 +222,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     if (stopped) return
     const { sampleMs } = await settings().catch(() => readSettings({}))
-    if (!stopped) timer = setTimeout(loop, sampleMs)
+    if (!stopped) timer = setTimeout(loop, nextSampleDelay({ now: Date.now(), watchedAt, sampleMs }))
+  }
+
+  /** Any panel request marks it watching; one that just opened gets a sample now, not after the idle wait. */
+  async function watch(): Promise<void> {
+    const now = Date.now()
+    const opened = !isWatched(now, watchedAt)
+    watchedAt = now
+    if (!opened) return
+    const { sampleMs } = await settings().catch(() => readSettings({}))
+    if (snapshot && now - snapshot.at < sampleMs) return
+    // No timer means the loop is sampling right now.
+    if (timer === undefined || stopped) return
+    clearTimeout(timer)
+    void loop()
   }
 
   /** Only terminals the latest sample showed, by an id Orca issued, ever reach close or focus. */
@@ -256,8 +280,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { quit: true }
   }
 
-  orca.panels.handle('pulse.get', () => ({ snapshot, history }))
-  orca.panels.handle('pulse.sample', () => sample())
+  orca.panels.handle('pulse.watch', () => {
+    void watch()
+    return { ok: true } as const
+  })
+  orca.panels.handle('pulse.get', () => {
+    void watch()
+    return { snapshot, history }
+  })
+  orca.panels.handle('pulse.sample', () => {
+    void watch()
+    return sample()
+  })
   orca.panels.handle('pulse.close', ({ handles }) => close(handles))
   orca.panels.handle('pulse.focus', ({ handle }) => {
     if (!shown(handle)) throw new Error('Not a terminal this panel shows')
@@ -314,10 +348,12 @@ async function withoutHelpers(known: Map<number, string> | undefined, strays: St
   return strays.filter((stray) => !isHelperProcess(args.get(stray.pid) ?? ''))
 }
 
-async function readProcessTable(): Promise<ProcessTable> {
+async function readProcessTable(now: number): Promise<ProcessTable> {
   if (process.platform === 'win32') {
+    if (windowsTable && now - windowsTable.at < PROCESS_TABLE_EVERY_MS) return windowsTable.table
     const { procs, args } = parseWindowsProcesses(JSON.parse(await runPowerShell(WINDOWS_PROCESSES)))
-    return { procs, children: childrenByParent(procs), args }
+    windowsTable = { at: now, table: { procs, children: childrenByParent(procs), args } }
+    return windowsTable.table
   }
   const procs = parsePs(await run('/bin/ps', ['-A', '-o', PS_FORMAT]))
   return { procs, children: childrenByParent(procs) }
