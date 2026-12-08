@@ -2,7 +2,7 @@
 
 ## Reading the panel
 
-- **Memory** and **CPU** at the top are every Orca terminal together, with a chart. Memory also shows what Orca itself uses outside its terminals.
+- **Agents RAM** and **Agents CPU** at the top are every Orca terminal together, with a chart: the agents and everything they started. **Machine** beside each label is the whole machine for comparison, and the RAM card also shows what Orca itself uses outside its terminals.
 - **5m**, **15m**, **1h** and **3h** beside the title set how far back every chart in the panel reaches. 5m and 15m draw every sample; 1h and 3h draw one average per minute. The charts start when Orca does, so a long range fills as Orca keeps running.
 - The summary line counts agents that are **working**, that **need you** (blocked or waiting for an answer) and that are **idle**. Press one to show only those; press it again to show all.
 - Each row is one terminal: status and how long it has been in it, agent, workspace, RAM and CPU. The faint bar behind a row is its RAM next to the heaviest session; the small chart is its CPU.
@@ -12,8 +12,9 @@
 
 ## Numbers
 
-- RAM and CPU are the same sweep as Orca's Resource Usage, for the terminal's whole process tree.
-- CPU is a share of the whole machine, like the macOS menu bar: on a 10-core Mac, one busy core is 10%. The details show it in cores.
+- RAM and CPU are the same sweep as Orca's Resource Usage, for each terminal's whole process tree. Apps outside Orca's terminals, such as a browser, and Orca itself are not in the agents' figures; **Machine** has everything.
+- RAM is each process's **footprint**, the Memory column of Activity Monitor. It includes memory macOS has compressed, so on a Mac that compresses a lot, the agents' total can be higher than the RAM they hold right now, and even higher than what the whole machine has in use. **Machine** RAM is what Orca reads as in use under memory pressure; menu bar apps that count cached memory as used show a higher percentage.
+- CPU is a share of the whole machine, like the macOS menu bar: on a 10-core Mac, one busy core is 10%. The details show it in cores. **Machine** CPU counts every process between two samples, so it reads like the menu bar's.
 - Tokens and messages come from Orca's Agent Session History and refresh every 30 seconds.
 
 ## Idle and closing

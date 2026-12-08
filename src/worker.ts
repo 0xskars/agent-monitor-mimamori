@@ -11,10 +11,12 @@ import {
   applyStatus,
   buildRows,
   childrenByParent,
+  cpuTimes,
   cliFailure,
   findStrays,
   isAgentCommand,
   isHelperProcess,
+  machineCpu,
   orcaRoots,
   parseArgs,
   parsePs,
@@ -26,6 +28,7 @@ import {
   totalsOf,
   type AlertMemory,
   type CliTerminal,
+  type CpuTimes,
   type Proc,
   type PulseSettings,
   type SessionInfo,
@@ -52,6 +55,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   const tracker = new ActivityTracker()
   const history: PulseHistory = {}
   const alerted: AlertMemory = { memory: new Set(), waiting: new Set() }
+  /** The machine's core times at the last sample, so the next one reads CPU over the interval. */
+  let coresBefore: CpuTimes | null = null
   let snapshot: PulseSnapshot | null = null
   let sessions = new Map<string, SessionInfo>()
   let sessionsAt = 0
@@ -113,6 +118,9 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function measure(): Promise<PulseSnapshot> {
     const now = Date.now()
+    const coresNow = cpuTimes(cpus())
+    const machine = machineCpu(coresBefore, coresNow)
+    coresBefore = coresNow
     const config = await settings()
     const [workspaces, sweep, terminals, ps] = await Promise.all([
       readWorkspaces(),
@@ -151,6 +159,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       rows,
       totals: totalsOf(rows),
       app: sweep.value?.app ?? null,
+      machine: { cpu: machine, memory: sweep.value?.host ?? null },
       error: error ? `Couldn't read RAM and CPU with \`${ORCA_CLI}\`: ${error}` : null,
       closeMethod: config.closeMethod,
       cores: CORES,

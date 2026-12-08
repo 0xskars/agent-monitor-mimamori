@@ -20,7 +20,7 @@
 ## Features
 
 - **Every session at a glance**: working, needs you, done or idle, and for how long; agent, workspace and dispatched task. Filter by status from the summary line.
-- **RAM and CPU**: the same sweep as Orca's Resource Usage, with memory and CPU charts and a sparkline per session over the last 5 minutes, 15 minutes, hour or 3 hours. CPU reads as a share of the whole machine, like the menu bar. [Numbers →](docs/guide.md#numbers)
+- **RAM and CPU**: what your agents use, from the same sweep as Orca's Resource Usage, next to the whole machine's figures, with charts and a sparkline per session over the last 5 minutes, 15 minutes, hour or 3 hours. CPU reads as a share of the whole machine, like the menu bar. [Numbers →](docs/guide.md#numbers)
 - **Inside a session**: tokens and messages, session age, last output, the running tool and the busiest processes under it.
 - **Subagents**: live subagents from Orca's tool hooks, for agents whose tool calls Orca reports (Claude Code today; not OpenCode or omp yet). [Subagents →](docs/guide.md#subagents)
 - **Close stale sessions**: one at a time or every idle one, always after a second press. [Closing →](docs/guide.md#idle-and-closing)

@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - A calmer header: the last sample time moved to the title's tooltip, and Sample now to Orca's command palette only.
+- The cards are labelled **Agents RAM** and **Agents CPU**, with the whole machine's figures beside them, so they no longer read as the Mac's own numbers.
 
 ### Fixed
 

@@ -8,12 +8,18 @@ import type { AgentState, CloseMethod, ProcessInfo, PulseRow, PulseSnapshot, Pul
 
 export type Usage = { pid: number; cpu: number; memory: number }
 
-/** Per pty id, the same numbers Orca's Resource Usage popover shows. */
-export type Sweep = { app: { cpu: number; memory: number } | null; ptys: Map<string, Usage> }
+/** Per pty id, the same numbers Orca's Resource Usage popover shows (memory is each process's
+ *  footprint, as Activity Monitor counts it). `host` is the whole machine's memory in use. */
+export type Sweep = {
+  app: { cpu: number; memory: number } | null
+  host: { used: number; total: number } | null
+  ptys: Map<string, Usage>
+}
 
 export function parseSweep(output: unknown): Sweep {
   const result = field(output, 'result')
   const app = field(result, 'app')
+  const host = field(result, 'host')
   const ptys = new Map<string, Usage>()
   for (const worktree of list(field(result, 'worktrees'))) {
     for (const session of list(field(worktree, 'sessions'))) {
@@ -25,10 +31,39 @@ export function parseSweep(output: unknown): Sweep {
   }
   const appCpu = field(app, 'cpu')
   const appMemory = field(app, 'memory')
+  const hostUsed = field(host, 'usedMemory')
+  const hostTotal = field(host, 'totalMemory')
   return {
     app: typeof appCpu === 'number' && typeof appMemory === 'number' ? { cpu: appCpu, memory: appMemory } : null,
+    host: typeof hostUsed === 'number' && typeof hostTotal === 'number' && hostTotal > 0 ? { used: hostUsed, total: hostTotal } : null,
     ptys
   }
+}
+
+// ---- The whole machine's CPU, from `os.cpus()` core times ----
+
+export type CpuTimes = { busy: number; total: number }
+
+/** Every core's time so far, busy (user, nice, system, interrupts) and in total. */
+export function cpuTimes(cores: readonly unknown[]): CpuTimes {
+  let busy = 0
+  let total = 0
+  for (const core of cores) {
+    const times = field(core, 'times')
+    const idle = number(field(times, 'idle'))
+    const used = number(field(times, 'user')) + number(field(times, 'nice')) + number(field(times, 'sys')) + number(field(times, 'irq'))
+    busy += used
+    total += used + idle
+  }
+  return { busy, total }
+}
+
+/** Percent of the whole machine busy between two readings, like the menu bar; null on the first. */
+export function machineCpu(before: CpuTimes | null, after: CpuTimes): number | null {
+  if (!before) return null
+  const total = after.total - before.total
+  if (total <= 0) return null
+  return Math.min(100, Math.max(0, ((after.busy - before.busy) / total) * 100))
 }
 
 // ---- `orca terminal list --json` ----

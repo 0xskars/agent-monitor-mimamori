@@ -56,6 +56,9 @@ export type PulseSnapshot = {
   totals: PulseTotals
   /** Orca itself, outside its terminals; null without a resource sweep. */
   app: { cpu: number; memory: number } | null
+  /** The whole machine, for comparison: CPU as a percent of every core (null until the second
+   *  sample), memory in use and installed (null without a resource sweep). */
+  machine: { cpu: number | null; memory: { used: number; total: number } | null }
   /** Why metrics are missing, when they are. */
   error: string | null
   closeMethod: CloseMethod

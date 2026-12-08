@@ -116,6 +116,7 @@ function build(now: number): { snapshot: PulseSnapshot; history: PulseHistory } 
       rows,
       totals,
       app: { cpu: 8, memory: 1.4 * 1024 * MB },
+      machine: { cpu: 12, memory: { used: 9.6 * 1024 * MB, total: 16 * 1024 * MB } },
       error: null,
       closeMethod: 'cli',
       cores: 10,

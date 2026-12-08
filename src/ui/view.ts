@@ -303,23 +303,41 @@ function settingsView(view: ViewState): string {
   </section>`
 }
 
+/** The two cards add up every Orca terminal's process tree; beside each label, the whole machine
+ *  for comparison, as the menu bar reads it. */
 function charts(snapshot: PulseSnapshot, total: Track | undefined, range: RangeKey): string {
   if (snapshot.error) return ''
-  const { totals, cores } = snapshot
+  const { totals, cores, machine } = snapshot
   const span = spanOf(total, range, snapshot.at)
   const cpu = span.cpu.map((value) => machineCpu(value, cores))
   const memoryFoot = snapshot.app ? `Orca itself ${formatBytes(snapshot.app.memory)}` : 'All terminals'
   const cpuFoot = `${(totals.cpu / 100).toFixed(1)} of ${cores} cores`
+  const memoryAside = machine.memory
+    ? {
+        text: `Machine ${Math.round((machine.memory.used / machine.memory.total) * 100)}%`,
+        title: `This machine has ${formatBytes(machine.memory.used)} of ${formatBytes(machine.memory.total)} in use`
+      }
+    : null
+  const cpuAside = machine.cpu === null ? null : { text: `Machine ${formatCpu(machine.cpu)}`, title: 'Every process on this machine, as the menu bar counts it' }
   return `<section class="cards" aria-label="All terminals">
-    ${card('memory', 'Memory', formatBytes(totals.memory), memoryFoot, span, span.memory, around(span.memory, 256 * MIB))}
-    ${card('cpu', 'CPU', formatCpu(machineCpu(totals.cpu, cores)), cpuFoot, span, cpu, fromZero(cpu, 10))}
+    ${card('memory', 'Agents RAM', memoryAside, formatBytes(totals.memory), memoryFoot, span, span.memory, around(span.memory, 256 * MIB))}
+    ${card('cpu', 'Agents CPU', cpuAside, formatCpu(machineCpu(totals.cpu, cores)), cpuFoot, span, cpu, fromZero(cpu, 10))}
   </section>`
 }
 
-function card(kind: string, label: string, value: string, foot: string, span: Span, values: number[], scale: Scale): string {
+function card(
+  kind: string,
+  label: string,
+  aside: { text: string; title: string } | null,
+  value: string,
+  foot: string,
+  span: Span,
+  values: number[],
+  scale: Scale
+): string {
   const area = frame(160, 28, span)
   return `<div class="card ${kind}">
-    <span class="card-label">${label}</span>
+    <span class="card-label"><span>${label}</span>${aside ? `<span class="card-aside" title="${escape(aside.title)}">${aside.text}</span>` : ''}</span>
     <strong class="card-value">${value}</strong>
     <svg class="card-chart" viewBox="0 0 ${area.width} ${area.height}" preserveAspectRatio="none" aria-hidden="true">
       <path class="area" d="${areaPath(span.at, values, scale, area)}" />

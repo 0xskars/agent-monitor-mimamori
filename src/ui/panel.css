@@ -216,9 +216,23 @@ html[data-theme='dark'] .theme-switch .sun {
 }
 
 .card-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
   font-size: 11px;
   font-weight: 500;
   color: var(--muted);
+}
+
+/* The whole machine beside the agents' figure, quieter than the label. */
+.card-aside {
+  overflow: hidden;
+  font-weight: 400;
+  color: var(--faint);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 .card-value {

@@ -46,6 +46,7 @@ function snapshotOf(rows: PulseRow[]): PulseSnapshot {
       memory: 0
     },
     app: null,
+    machine: { cpu: null, memory: null },
     error: null,
     closeMethod: 'cli',
     cores: 10,
@@ -98,6 +99,14 @@ test('CPU reads as a share of the whole machine, with cores in the details', () 
   assert.ok(!html.includes('132%'))
   assert.match(html, /1\.3 cores/)
   assert.match(html, /1\.3 of 10 cores/)
+})
+
+test('the cards say they are the agents, with the whole machine beside them', () => {
+  const snapshot = { ...snapshotOf([row('t', { cpu: 10, memory: 11 * 1024 ** 3 })]), machine: { cpu: 10, memory: { used: 9.3 * 1024 ** 3, total: 16 * 1024 ** 3 } } }
+  const html = renderPanel(snapshot, {}, VIEW, NOW)
+  assert.match(html, /<span>Agents RAM<\/span><span class="card-aside" title="This machine has 9\.3 GB of 16 GB in use">Machine 58%<\/span>/)
+  assert.match(html, /<span>Agents CPU<\/span><span class="card-aside"[^>]*>Machine 10%<\/span>/)
+  assert.ok(!renderPanel(snapshotOf([row('t')]), {}, VIEW, NOW).includes('card-aside'), 'no machine figures before they are known')
 })
 
 test('titles from agents are escaped', () => {

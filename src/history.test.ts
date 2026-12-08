@@ -11,6 +11,7 @@ function snapshot(at: number, rows: Pick<PulseRow, 'handle' | 'cpu' | 'memory'>[
     rows: full,
     totals: { agents: rows.length, working: 0, waiting: 0, idle: 0, subagents: 0, cpu, memory },
     app: null,
+    machine: { cpu: null, memory: null },
     error,
     closeMethod: 'cli',
     cores: 10,

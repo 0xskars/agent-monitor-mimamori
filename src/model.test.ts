@@ -6,9 +6,11 @@ import {
   buildRows,
   childrenByParent,
   cleanTitle,
+  cpuTimes,
   cliFailure,
   findStrays,
   isHelperProcess,
+  machineCpu,
   orcaRoots,
   parseArgs,
   parseElapsed,
@@ -30,6 +32,7 @@ const SWEEP = {
   ok: true,
   result: {
     app: { cpu: 15.8, memory: 2_256_811_416 },
+    host: { totalMemory: 17_179_869_184, usedMemory: 9_792_525_435, memoryUsagePercent: 57 },
     worktrees: [
       {
         worktreeName: 'Workspaces workspace',
@@ -233,7 +236,7 @@ test('a status event updates its row between samples and clears subagents when t
     }),
     row({ handle: 'term_b' })
   ]
-  const snapshot: PulseSnapshot = { at: 0, rows, totals: totalsOf(rows), app: null, error: null, closeMethod: 'cli', cores: 10, strays: [] }
+  const snapshot: PulseSnapshot = { at: 0, rows, totals: totalsOf(rows), app: null, machine: { cpu: null, memory: null }, error: null, closeMethod: 'cli', cores: 10, strays: [] }
   const same = applyStatus(snapshot, { terminalId: 'term_a', state: 'working', receivedAt: 99 })
   assert.equal(same?.rows[0].stateSince, 10, 'the same state keeps its start')
   const done = applyStatus(snapshot, { terminalId: 'term_a', state: 'done', receivedAt: 99 })
@@ -284,6 +287,17 @@ test('cliFailure reads the orca CLI envelope', () => {
   assert.equal(cliFailure({ ok: true, result: {} }), null)
   assert.equal(cliFailure({ ok: false, error: { code: 'terminal_handle_stale', message: 'Terminal is gone' } }), 'Terminal is gone')
   assert.equal(cliFailure('nope'), 'orca answered without ok')
+})
+
+test("the machine's memory comes from the sweep's host, and its CPU from core times between samples", () => {
+  assert.deepEqual(parseSweep(SWEEP).host, { used: 9_792_525_435, total: 17_179_869_184 })
+  assert.equal(parseSweep({ ok: true, result: { worktrees: [] } }).host, null)
+  const core = (user: number, sys: number, idle: number) => ({ times: { user, nice: 0, sys, idle, irq: 0 } })
+  const before = cpuTimes([core(100, 50, 850), core(0, 0, 1000)])
+  const after = cpuTimes([core(180, 70, 950), core(0, 0, 1200)])
+  assert.equal(machineCpu(null, after), null, 'the first sample has nothing to compare with')
+  assert.equal(machineCpu(before, after), 25, '100 busy of 400 across both cores')
+  assert.equal(machineCpu(after, after), null, 'no time passed')
 })
 
 test('ps elapsed times parse on macOS and Linux alike', () => {
