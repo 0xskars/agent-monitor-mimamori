@@ -2,6 +2,21 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Agents outside Orca include CLIs that run as a Node, Bun or Deno script, told apart by their command line: Gemini CLI, GitHub Copilot CLI, Qwen Code, and npm installs of Claude Code, Codex, OpenCode and Amp.
+
+### Changed
+
+- Cheaper while nobody looks: with the panel closed it samples every 30 seconds instead of every few, and opening it samples at once. Windows reads its process table at most every 30 seconds.
+- The busiest processes in a row's details and agents outside Orca read their CPU over the last samples, not averaged over each process's life as Linux and Windows report it.
+
+### Fixed
+
+- The Claude and Goose desktop apps were listed as agents outside Orca on macOS since 0.1.2, with a Quit that would have closed them.
+
 ## [0.1.2] - 2026-12-08
 
 ### Added

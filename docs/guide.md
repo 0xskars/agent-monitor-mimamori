@@ -14,7 +14,8 @@
 
 - RAM and CPU are the same sweep as Orca's Resource Usage, for each terminal's whole process tree. Apps outside Orca's terminals, such as a browser, and the Orca app are not in the cards' figures; **Machine** has everything.
 - RAM is each process's **footprint**, the Memory column of Activity Monitor. It includes memory macOS has compressed, so on a Mac that compresses a lot, the agents' total can be higher than the RAM they hold right now, and even higher than what the whole machine has in use. **Machine** RAM is what Orca reads as in use under memory pressure; menu bar apps that count cached memory as used show a higher percentage.
-- CPU is a share of the whole machine, like the macOS menu bar: on a 10-core Mac, one busy core is 10%. The details show it in cores. **Machine** CPU counts every process between two samples, so it reads like the menu bar's.
+- CPU is a share of the whole machine, like the macOS menu bar: on a 10-core Mac, one busy core is 10%. The details show it in cores. **Machine** CPU counts every process between two samples, so it reads like the menu bar's. The busiest processes in a row's details, and agents outside Orca, read their CPU over the last samples (up to 30 seconds).
+- The panel samples every **Sample every** seconds while it is open, and every 30 seconds while it is closed, so the status bar keeps going at little cost. Opening the panel samples at once.
 - Tokens and messages come from Orca's Agent Session History and refresh every 30 seconds.
 
 ## Idle and closing
@@ -30,11 +31,11 @@ Closing a terminal ends the agent in it. Its conversation stays in the agent's h
 
 ## Outside Orca
 
-Agent CLIs that run as a process of their own name (`omp`, `claude`, `codex`, `opencode`, `cursor-agent`, `droid`, `amp`, `goose`, `crush`, `kimi`, `aider`) are listed under **Outside Orca** when they are not in an Orca terminal: in another terminal app, a multiplexer such as tmux, or left behind with no app. Each shows where it runs, how long, RAM and CPU.
+Agent CLIs that run as a process of their own name (`omp`, `claude`, `codex`, `opencode`, `cursor-agent`, `droid`, `amp`, `goose`, `crush`, `kimi`, `aider`) are listed under **Outside Orca** when they are not in an Orca terminal: in another terminal app, a multiplexer such as tmux, or left behind with no app. So are CLIs that run as a Node, Bun or Deno script, told apart by their command line: Gemini CLI, GitHub Copilot CLI, Qwen Code, and npm installs of Claude Code, Codex, OpenCode and Amp. Each shows where it runs, how long, RAM and CPU.
 
 - Agents started by another agent count under that agent, not on their own.
 - An agent's own background helpers (such as `omp __omp_worker_daemon_broker`) are left out.
-- CLIs that run as `node` cannot be told apart from other Node programs and are not listed.
+- Desktop apps that share a CLI's name, such as the Claude app, are left out.
 
 **Quit** sends `SIGTERM`, as closing its window would, after a second press; the agent saves and exits, and its session can be resumed (for omp, `omp --resume <id>`). Turn the list off with **Agents outside Orca**.
 
@@ -56,7 +57,7 @@ The sun or moon button beside it flips the panel between light and dark in one p
 
 | Setting | Default | |
 | --- | --- | --- |
-| Sample every (seconds) | 5 | 2 to 60. |
+| Sample every (seconds) | 5 | 2 to 60, while the panel is open; every 30 s otherwise. |
 | How to close a session | `cli` | `cli` or `focus`, above. |
 | Idle after (hours) | 2 | |
 | Alert above RAM (MB) | 2048 | 0 turns it off. |
