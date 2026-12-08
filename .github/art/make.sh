@@ -50,19 +50,22 @@ shoot() { # <variant> <theme>
   orca plugin dev request "$demo" pulse.get --json >/dev/null
   sleep 1
   local result attempt
-  # A panel that was just loaded or reloaded can refuse the first shot; give it a few seconds.
+  # A panel that was just loaded or reloaded can refuse the first shot, and Orca paints the asked
+  # theme only while its window is hidden; retry until the shot is in the right theme.
   for attempt in 1 2 3 4 5; do
     result="$(orca plugin shot local.mimamori-art --panel mimamori-art --width 440 --theme "$2" --out "$out/$1-$2.png" --json || true)"
-    [ "$(jq -r .ok <<<"$result")" = true ] && return
+    [ "$(jq -r '.ok and (.result.theme == $theme)' --arg theme "$2" <<<"$result")" = true ] && return
+    osascript -e 'tell application "System Events" to set visible of process "Orca" to false' >/dev/null
     sleep 3
   done
-  echo "Shot $1-$2 failed: $(jq -r '.error.message // .' <<<"$result")" >&2
+  echo "Shot $1-$2 failed: $(jq -r '.error.message // .result.themeReason // .' <<<"$result")" >&2
   exit 1
 }
 
-for variant in list details outside; do shoot "$variant" dark; done
+# Hidden for every shot, so each one takes the theme it asks for whatever Orca shows now.
 osascript -e 'tell application "System Events" to set visible of process "Orca" to false'
 sleep 1
+for variant in list details outside; do shoot "$variant" dark; done
 for variant in list details outside; do shoot "$variant" light; done
 osascript -e 'tell application "System Events" to set visible of process "Orca" to true'
 if [ -n "$shots" ]; then mkdir -p "$shots" && cp "$out"/*.png "$shots/"; fi
