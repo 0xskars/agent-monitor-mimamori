@@ -56,20 +56,22 @@ const PROCESS_TABLE_EVERY_MS = 30_000
 const SESSION_LIMIT = 200
 const EXEC_TIMEOUT_MS = 15_000
 
-/** The CLI Orca ships beside its executable: `resources/bin` on Windows and Linux, the app bundle's
- *  `Contents/Resources/bin` on macOS. On Windows a bare `orca` would find `Orca.exe` instead, which
- *  the worker's environment starts as Node, so the packaged launcher is named outright. */
+/** The CLI Orca ships beside its executable: `resources/bin` on Windows (`orca.exe`) and Linux
+ *  (`orca-ide`), the app bundle's `Contents/Resources/bin/orca` on macOS. A bare name is not safe:
+ *  Windows finds `Orca.exe` and a Linux AppImage puts its Electron `orca-ide` first on `PATH`, and
+ *  the worker's environment starts either as Node. */
 function packagedCli(): string | null {
   const bundle = /^(.*?\.app)\//.exec(process.execPath)?.[1]
-  const candidates = [
-    ...(bundle ? [join(bundle, 'Contents', 'Resources', 'bin', 'orca')] : []),
-    join(dirname(process.execPath), 'resources', 'bin', process.platform === 'win32' ? 'orca.exe' : 'orca')
-  ]
+  const bin = join(dirname(process.execPath), 'resources', 'bin')
+  const candidates =
+    process.platform === 'win32'
+      ? [join(bin, 'orca.exe')]
+      : [...(bundle ? [join(bundle, 'Contents', 'Resources', 'bin', 'orca')] : []), join(bin, 'orca-ide'), join(bin, 'orca')]
   return candidates.find((path) => existsSync(path)) ?? null
 }
 
-/** Orca exports ORCA_CLI_COMMAND where it knows the executable; outside a packaged Orca, Linux names
- *  the CLI orca-ide (orca is the screen reader). */
+/** ORCA_CLI_COMMAND when the worker's environment has it; outside a packaged Orca, Linux names the
+ *  CLI orca-ide (orca is the screen reader). */
 const ORCA_CLI = process.env.ORCA_CLI_COMMAND || packagedCli() || (process.platform === 'linux' ? 'orca-ide' : 'orca')
 
 const POWERSHELL = `${process.env.SystemRoot ?? 'C:/Windows'}/System32/WindowsPowerShell/v1.0/powershell.exe`

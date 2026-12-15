@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- RAM and CPU on a Linux AppImage: the worker runs the `orca-ide` CLI Orca ships in `resources/bin`, where a bare `orca-ide` started the AppImage's Electron binary as Node and failed every sample ([#3](https://github.com/0xskars/agent-monitor-mimamori/issues/3)).
+
 ## [0.1.3] - 2026-12-08
 
 ### Added
