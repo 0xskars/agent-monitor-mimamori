@@ -1,8 +1,9 @@
 // Samples every terminal on a timer: agent status from the plugin API, RAM and CPU from Orca's
 // resource sweep (the orca CLI), process trees from `ps` (a PowerShell query on Windows), subagents
 // from the tool hooks. The status bar item keeps this worker running while the plugin is enabled.
+// Apart from that, and only when a person presses Check for updates, one request to GitHub.
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -45,7 +46,8 @@ import {
   type Sweep,
   type WorkspaceView
 } from './model'
-import type { CloseResult, PulseHistory, PulseSnapshot, Stray } from './protocol'
+import type { CloseResult, PulseHistory, PulseSnapshot, Stray, UpdateCheck, VersionInfo } from './protocol'
+import { checkLatestRelease, installKindOf, manifestVersion } from './update'
 
 /** `args` holds each process's command line when the sweep already read it (Windows). */
 type ProcessTable = { procs: Proc[]; children: Map<number, Proc[]>; args?: Map<number, string> }
@@ -111,6 +113,26 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** When a panel last asked for anything; 0 until one does. */
   let watchedAt = 0
   let stopped = false
+  let version: VersionInfo | null = null
+  /** The update check in flight, so presses in several panels share one request. */
+  let checking: Promise<UpdateCheck> | null = null
+
+  /** The manifest this copy shipped with, read once; it cannot change under a running worker. */
+  function versionInfo(): VersionInfo {
+    version ??= {
+      version: manifestVersion(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8')),
+      install: installKindOf(import.meta.url)
+    }
+    return version
+  }
+
+  /** Apart from sampling: it neither marks the panel watching nor waits for a sample. */
+  function checkUpdate(): Promise<UpdateCheck> {
+    checking ??= checkLatestRelease(versionInfo().version, (url, init) => fetch(url, init)).finally(() => {
+      checking = null
+    })
+    return checking
+  }
 
   async function settings(): Promise<PulseSettings> {
     return readSettings(await orca.settings.get())
@@ -315,6 +337,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     return orca.host.call('terminal.focus', { terminalId: handle })
   })
   orca.panels.handle('pulse.quit', ({ pid }) => quit(pid))
+  orca.panels.handle('pulse.version', () => versionInfo())
+  orca.panels.handle('pulse.checkUpdate', () => checkUpdate())
 
   orca.commands.register('pulse.sample', async () => {
     const { totals } = await sample()

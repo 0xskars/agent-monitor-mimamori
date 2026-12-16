@@ -410,6 +410,62 @@ button.stat:disabled {
   line-height: 1.35;
 }
 
+/* A quiet block under the settings: the version, a check that runs only when pressed, its answer. */
+.version {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.version .setting-text {
+  flex-basis: 80px;
+}
+
+.version .setting-text .faint {
+  font-variant-numeric: tabular-nums;
+}
+
+.version .setting > .text-button {
+  margin-right: -4px;
+}
+
+.version .text-button[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.version-status {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.version-status strong {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.version-status.error {
+  color: color-mix(in srgb, var(--orca-destructive) 80%, var(--fg));
+}
+
+.actions.version-actions {
+  justify-content: flex-start;
+  margin: 0 0 0 -8px;
+}
+
+.text-button.primary {
+  color: var(--fg);
+  background: var(--wash-strong);
+}
+
+.spinner.small {
+  width: 11px;
+  height: 11px;
+}
+
 /* ---- Outside Orca ---- */
 
 .outside {

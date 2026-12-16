@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { AGENT_SERIES, type PulseRow, type PulseSnapshot, type Track } from '../protocol'
 import { around, fromZero, linePath, niceMax } from './chart'
-import { IDLE, quitKey, renderPanel, visibleRows, type ViewState } from './view'
+import { IDLE, quitKey, renderPanel, versionView, visibleRows, type ViewState } from './view'
 
 const NOW = 1_800_000_000_000
 
@@ -66,7 +66,8 @@ const VIEW: ViewState = {
   outsideOpen: false,
   range: '15m',
   settings: null,
-  theme: 'auto'
+  theme: 'auto',
+  version: { info: null, check: null }
 }
 
 test('sorts by the chosen column and hides plain terminals when asked', () => {
@@ -241,4 +242,44 @@ test('agents outside Orca are listed with where they run, and Quit asks first', 
   assert.match(html, /data-action="quit" data-value="702"[^>]*>Quit</)
   assert.match(renderPanel(snapshot, {}, { ...VIEW, outsideOpen: true, confirming: quitKey(702) }, NOW), />Quit it\?</)
   assert.ok(!renderPanel(snapshotOf([]), {}, VIEW, NOW).includes('Outside Orca'))
+})
+
+test('the version row shows the shipped version and each answer of a check, with fixed links only', () => {
+  const info = { version: '0.1.4', install: 'installed' } as const
+  const at = (check: ViewState['version']['check'], install: 'installed' | 'folder' | 'dev' = 'installed') =>
+    versionView({ info: { ...info, install }, check }, NOW)
+  const idle = at(null)
+  assert.match(idle, /<span>Version<\/span><span class="faint">v0\.1\.4<\/span>/)
+  assert.match(idle, /<button class="text-button" data-action="check-update">.*Check for updates<\/button>/)
+  assert.match(idle, /Checks GitHub only when you press\./)
+  assert.match(versionView({ info: null, check: null }, NOW), /data-action="check-update" disabled>/, 'no check before the version is known')
+  const checking = at('checking')
+  assert.match(checking, /data-action="check-update" aria-disabled="true">.*Checking…/, 'stays focusable while it runs')
+  assert.match(at({ state: 'current', current: '0.1.4', latest: '0.1.4', checkedAt: NOW }), /Up to date: v0\.1\.4 is the latest release\./)
+  assert.match(at({ state: 'ahead', current: '0.1.4', latest: '0.1.3', checkedAt: NOW }), /newer than the latest release, v0\.1\.3\./)
+  const newer = { state: 'newer', current: '0.1.4', latest: '0.1.5', checkedAt: NOW } as const
+  const installed = at(newer)
+  assert.match(installed, /<strong>v0\.1\.5 is available\.<\/strong>/)
+  assert.match(installed, /data-action="open-link" data-value="catalog" title="https:\/\/orca\.dev\/plugins\/0xskars\/agent-monitor-mimamori">.*Get update/)
+  assert.match(installed, /data-action="open-link" data-value="release"[^>]*>.*Release notes/)
+  assert.ok(!/href=|https:\/\/github/.test(installed), 'the panel opens links by name, never from the page')
+  for (const install of ['folder', 'dev'] as const) {
+    const html = at(newer, install)
+    assert.ok(!html.includes('data-value="catalog"'), `${install}: the catalog would install a second copy`)
+    assert.match(html, /bring (that|the) folder to v0\.1\.5/)
+  }
+  const failed = (reason: 'offline' | 'rate-limited' | 'http', retryAt: number | null = null, status: number | null = null) =>
+    at({ state: 'failed', reason, status, retryAt, checkedAt: NOW })
+  assert.match(failed('offline'), /class="version-status error" role="status">Couldn't reach GitHub/)
+  assert.match(failed('offline'), />.*Try again<\/button>/)
+  assert.match(failed('rate-limited', NOW + 22 * 60_000 + 5_000), /limit for checks from this network is used up\. Try again in 23m\./)
+  assert.ok(!failed('rate-limited', NOW - 1000).includes('Try again in'), 'a past reset time is not shown')
+  assert.match(failed('http', null, 502), /\(HTTP 502\)/)
+})
+
+test('the settings view ends with the version row, above Done', () => {
+  const html = renderPanel(null, {}, { ...VIEW, settings: {}, version: { info: { version: '0.1.4', install: 'folder' }, check: null } }, NOW)
+  assert.ok(html.indexOf('aria-label="Version"') < html.indexOf('>Done</button>'))
+  assert.match(html, /Installed from a folder\. Checks GitHub only when you press\./)
+  assert.ok(!renderPanel(snapshotOf([]), {}, VIEW, NOW).includes('check-update'), 'only in settings')
 })

@@ -106,6 +106,21 @@ export function isAgentRow(row: Pick<PulseRow, 'state' | 'agent'>): boolean {
 
 export type CloseResult = { closed: string[]; failed: { handle: string; error: string }[] }
 
+/** How this copy reached Orca, as its own path tells: `installed` from Orca's plugin directory or
+ *  Git, `folder` from a folder on this machine, `dev` run from its source folder. */
+export type InstallKind = 'installed' | 'folder' | 'dev'
+
+/** `version` is the shipped orca-plugin.json's. */
+export type VersionInfo = { version: string; install: InstallKind }
+
+export type UpdateFailure = 'offline' | 'timeout' | 'rate-limited' | 'not-found' | 'malformed' | 'http'
+
+/** One check against the latest stable GitHub release: `newer` means that release is newer than this
+ *  copy, `ahead` that this copy is newer than any release. */
+export type UpdateCheck =
+  | { state: 'current' | 'newer' | 'ahead'; current: string; latest: string; checkedAt: number }
+  | { state: 'failed'; reason: UpdateFailure; status: number | null; retryAt: number | null; checkedAt: number }
+
 declare module 'orca' {
   interface PluginRequests {
     'pulse.watch': { output: { ok: true } }
@@ -114,6 +129,8 @@ declare module 'orca' {
     'pulse.close': { input: { handles: string[] }; output: CloseResult }
     'pulse.focus': { input: { handle: string }; output: { focused: boolean } }
     'pulse.quit': { input: { pid: number }; output: { quit: boolean } }
+    'pulse.version': { output: VersionInfo }
+    'pulse.checkUpdate': { output: UpdateCheck }
   }
   interface PluginPanelEvents {
     'pulse.snapshot': PulseSnapshot

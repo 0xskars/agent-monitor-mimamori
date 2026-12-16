@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.1.5] - 2026-12-16
+
+### Added
+
+- Panel settings now show your installed version. Press **Check for updates** to compare it with the latest stable release on GitHub, see release notes and find out how to update. The check never installs anything.
+
 ## [0.1.4] - 2026-12-15
 
 ### Fixed

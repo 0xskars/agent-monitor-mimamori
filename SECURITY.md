@@ -8,7 +8,7 @@ Fixes go into the latest version.
 
 ## What Agent Monitor Mimamori can do
 
-Agent Monitor Mimamori is a `trusted-worker` plugin: its worker runs as a Node.js process on the Orca host with your user account's access. It makes no network requests, writes no files and has no dependencies.
+Agent Monitor Mimamori is a `trusted-worker` plugin: its worker runs as a Node.js process on the Orca host with your user account's access. It writes no files, has no dependencies, and makes one network request only when you press **Check for updates** (below).
 
 What it runs:
 
@@ -17,6 +17,10 @@ What it runs:
 - `orca terminal close --terminal <id>`, only after you press **Close** twice, and only for a terminal the panel shows.
 
 What it can end: with **Agents outside Orca** on (the default), **Quit** sends `SIGTERM` to an agent CLI the panel lists (after two presses), the same signal closing its window would send; Windows has no such signal, so there it ends the process outright. It checks the process is still that agent first.
+
+**Check for updates** sends one HTTPS `GET` to `https://api.github.com/repos/0xskars/agent-monitor-mimamori/releases/latest`. GitHub sees your IP address, but the request includes no credentials, installed version, workspace or agent data. Concurrent checks share one request. The worker follows no redirects, times out after 10 seconds and rejects responses larger than 1 MiB. It compares the release with `orca-plugin.json` locally, never on a timer or at startup.
+
+**Get update** and **Release notes** ask Orca to open `https://orca.dev/plugins/0xskars/agent-monitor-mimamori` or `https://github.com/0xskars/agent-monitor-mimamori/releases/tag/v<version>` in your browser. Orca asks before opening a site the first time. The checker never installs or changes anything.
 
 What it observes: the `agent.tool.before` and `agent.tool.after` hooks, to show subagents and the running tool. It never blocks or changes a call. Tool names and the first line of a subagent's description are kept in memory for the panel and dropped when the terminal closes; nothing from them is logged, stored or sent anywhere.
 

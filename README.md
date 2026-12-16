@@ -26,6 +26,7 @@
 - **Close stale sessions**: one at a time or every idle one, always after a second press. [Closing →](docs/guide.md#idle-and-closing)
 - **Outside Orca**: agent CLIs left running in other terminal apps, tmux or nowhere, with Quit. [Outside Orca →](docs/guide.md#outside-orca)
 - **Status bar and alerts**: working agents and their RAM in the status bar; a notification when a session crosses a RAM limit or waits for you too long.
+- **Version and updates**: the version you run in the panel's settings, and **Check for updates** against the latest GitHub release when you press it. [Updates →](docs/guide.md#version-and-updates)
 
 ## Install
 
@@ -35,7 +36,7 @@ Get Agent Monitor Mimamori from [Orca plugins](https://orca.dev/plugins/0xskars/
 orca plugin install 0xskars/agent-monitor-mimamori
 ```
 
-Orca lists the access it asks for before it runs; [SECURITY.md](SECURITY.md) explains each one. Nothing leaves your machine: no network requests, no files written, no dependencies. RAM and CPU come from the `orca` CLI Orca ships with, on macOS, Linux and Windows.
+Orca lists the access it asks for before it runs; [SECURITY.md](SECURITY.md) explains each one. The plugin writes no files and has no dependencies. Only **Check for updates** contacts GitHub's public API, without sending any agent or workspace data. RAM and CPU come from the `orca` CLI Orca ships with, on macOS, Linux and Windows.
 
 ## License
 

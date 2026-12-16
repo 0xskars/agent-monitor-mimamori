@@ -2,7 +2,19 @@
 // tests read what a person would see.
 import { formatBytes, formatCount, formatCpu, formatDuration } from '../format'
 import { MINUTE, RECENT_SPAN } from '../history'
-import { AGENT_SERIES, isAgentRow, TOTAL_SERIES, type PulseHistory, type PulseRow, type PulseSnapshot, type Series, type Track } from '../protocol'
+import {
+  AGENT_SERIES,
+  isAgentRow,
+  TOTAL_SERIES,
+  type PulseHistory,
+  type PulseRow,
+  type PulseSnapshot,
+  type Series,
+  type Track,
+  type UpdateCheck,
+  type VersionInfo
+} from '../protocol'
+import { CATALOG_URL, CHECK_TIMEOUT_MS } from '../update'
 import { areaPath, around, fromZero, linePath, type Frame, type Scale } from './chart'
 
 export type SortKey = 'memory' | 'cpu' | 'tokens' | 'age' | 'state'
@@ -154,6 +166,8 @@ export type ViewState = {
   settings: Readonly<Record<string, unknown>> | null
   /** Light, dark, or Orca's theme; kept by this panel, not in Orca's settings. */
   theme: ThemeKey
+  /** This copy's version once the worker has said it, and the last update check a person asked for. */
+  version: { info: VersionInfo | null; check: UpdateCheck | 'checking' | null }
 }
 
 const STATE_LABEL: Record<string, string> = {
@@ -203,7 +217,7 @@ function machineCpu(cpu: number, cores: number): number {
 export function renderPanel(snapshot: PulseSnapshot | null, history: PulseHistory, view: ViewState, now: number): string {
   if (view.settings) {
     const notice = view.notice ? `<p class="notice ${view.notice.tone}" role="status">${escape(view.notice.text)}</p>` : ''
-    return `${header(snapshot, view, now)}${notice}${settingsView(view)}`
+    return `${header(snapshot, view, now)}${notice}${settingsView(view, now)}`
   }
   if (!snapshot) {
     return `${header(null, view, now)}<div class="empty"><span class="spinner" aria-hidden="true"></span><p>Measuring your agents…</p></div>`
@@ -272,7 +286,7 @@ function header(snapshot: PulseSnapshot | null, view: ViewState, now: number): s
 
 /** Each setting with its choices; a value set in Orca's Settings that is not one of them shows as one
  *  more pressed choice, so nothing is hidden. Saved as soon as it is pressed. */
-function settingsView(view: ViewState): string {
+function settingsView(view: ViewState, now: number): string {
   const values = view.settings ?? {}
   const rows = SETTINGS.map((setting) => {
     const value = values[setting.key] ?? setting.fallback
@@ -299,8 +313,61 @@ function settingsView(view: ViewState): string {
   return `<section class="settings" aria-label="Settings">
     <ul class="setting-list" role="list">${theme}${rows}</ul>
     <p class="faint small">Saved as you press. Orca's Settings → Plugins → Agent Monitor Mimamori has the same settings with any value.</p>
+    ${versionView(view.version, now)}
     <div class="actions"><button class="text-button" data-action="settings">Done</button></div>
   </section>`
+}
+
+const INSTALL_HINT: Record<VersionInfo['install'], (latest: string) => string> = {
+  installed: () =>
+    "Orca's plugin directory lists a new GitHub release within about an hour; Get update opens it there. A copy pinned to a commit stays on it.",
+  folder: (latest) => `Installed from a folder: bring that folder to v${latest}, then Update it in Orca's Settings → Plugins.`,
+  dev: (latest) => `A development build runs from its folder: bring the folder to v${latest}.`
+}
+
+const FAILURE: Record<Extract<UpdateCheck, { state: 'failed' }>['reason'], string> = {
+  offline: "Couldn't reach GitHub. Check your connection, then try again.",
+  timeout: `GitHub didn't answer within ${CHECK_TIMEOUT_MS / 1000} seconds. Try again.`,
+  'rate-limited': "GitHub's hourly limit for checks from this network is used up.",
+  'not-found': 'GitHub has no stable release yet.',
+  malformed: "GitHub's answer didn't name a stable version.",
+  http: "GitHub couldn't answer right now."
+}
+
+/** The version this copy shipped, and a check against GitHub that runs only when pressed. */
+export function versionView(version: ViewState['version'], now: number): string {
+  const { info, check } = version
+  const checking = check === 'checking'
+  const failed = check !== null && check !== 'checking' && check.state === 'failed'
+  const label = checking ? 'Checking…' : failed ? 'Try again' : 'Check for updates'
+  const button = `<button class="text-button" data-action="check-update"${checking ? ' aria-disabled="true"' : ''}${info ? '' : ' disabled'}>${checking ? '<span class="spinner small" aria-hidden="true"></span>' : ICON.refresh}${label}</button>`
+  const hint = info?.install === 'dev' ? 'Development build. ' : info?.install === 'folder' ? 'Installed from a folder. ' : ''
+  let status = `${hint}Checks GitHub only when you press.`
+  let actions = ''
+  if (checking) status = 'Checking GitHub for the latest release…'
+  else if (check?.state === 'current') status = `Up to date: v${escape(check.latest)} is the latest release.`
+  else if (check?.state === 'ahead') status = `This build is newer than the latest release, v${escape(check.latest)}.`
+  else if (check?.state === 'newer') {
+    const latest = escape(check.latest)
+    status = `<strong>v${latest} is available.</strong> ${escape(INSTALL_HINT[info?.install ?? 'installed'](check.latest))}`
+    const notes = `<button class="text-button" data-action="open-link" data-value="release" title="GitHub release v${latest}">${ICON.open}Release notes</button>`
+    actions =
+      info?.install === 'installed'
+        ? `<div class="actions version-actions"><button class="text-button primary" data-action="open-link" data-value="catalog" title="${CATALOG_URL}">${ICON.open}Get update</button>${notes}</div>`
+        : `<div class="actions version-actions">${notes}</div>`
+  } else if (check?.state === 'failed') {
+    const wait = check.retryAt !== null && check.retryAt > now ? ` Try again in ${formatDuration(Math.ceil((check.retryAt - now) / 60_000) * 60_000)}.` : ''
+    const code = check.reason === 'http' && check.status !== null ? ` (HTTP ${check.status})` : ''
+    status = `${FAILURE[check.reason]}${code}${wait}`
+  }
+  return `<div class="version" role="group" aria-label="Version">
+    <div class="setting">
+      <div class="setting-text"><span>Version</span><span class="faint">${info ? `v${escape(info.version)}` : 'Reading…'}</span></div>
+      ${button}
+    </div>
+    <p class="version-status${failed ? ' error' : ''}" role="status">${status}</p>
+    ${actions}
+  </div>`
 }
 
 /** The two cards add up the terminals in the Agents or All scope the list shows, each with its whole
@@ -511,6 +578,7 @@ const ICON = {
   agents:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" /><path d="M2 13c.4-2.2 2-3.4 4-3.4s3.6 1.2 4 3.4" /><circle cx="11.2" cy="6.2" r="1.7" /><path d="M11 9.8c1.6 0 2.7.9 3 2.6" /></svg>',
   open: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3H13v3.5" /><path d="M13 3 7.5 8.5" /><path d="M11.5 9.5V13h-8.5V4.5H6.5" /></svg>',
+  refresh: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 3.5v3h-3" /><path d="M12.6 6.5A5 5 0 1 0 13 9.5" /></svg>',
   chevron: '<svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>',
   settings:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" /><circle cx="10" cy="4.5" r="1.5" /><circle cx="6" cy="11.5" r="1.5" /></svg>'
