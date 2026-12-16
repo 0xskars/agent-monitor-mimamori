@@ -64,6 +64,18 @@ The sun or moon button beside it flips the panel between light and dark in one p
 | Alert when waiting (minutes) | 10 | 0 turns it off. |
 | Agents outside Orca | on | |
 
+## Version and updates
+
+The bottom of the panel's settings shows the version you run, read from the plugin's own `orca-plugin.json`. **Check for updates** asks GitHub once for the latest stable release of [0xskars/agent-monitor-mimamori](https://github.com/0xskars/agent-monitor-mimamori/releases) and says whether you are up to date, a newer version is out, or you run something newer than any release, such as a development build. Prereleases and drafts never count. It checks only when you press it, never on a timer, and presses while a check runs share it. If it fails, it says why (offline, no answer within 10 seconds, GitHub's hourly limit for unsigned requests, with when to try again) and offers **Try again**. [SECURITY.md](../SECURITY.md) lists exactly what the request sends.
+
+The check never installs or changes anything; Orca installs updates, as for any plugin:
+
+- **From Orca's plugin directory or Git** (`0xskars.agent-monitor-mimamori` in Orca's Settings → Plugins): **Get update** opens [the plugin's page](https://orca.dev/plugins/0xskars/agent-monitor-mimamori) in Orca's plugin directory, where **Open in Orca** leads back to Orca's Settings → Plugins; **Update** there installs it, or Orca does on its own with **Update plugins automatically** on. The directory lists a new GitHub release within about an hour, so for that long GitHub can be ahead of what Orca offers. An install pinned to a commit stays on it.
+- **From a folder** (`local.agent-monitor-mimamori`): Orca updates it from that folder, so bring the folder to the new release (for a clone, `git pull`), then press **Update** for it in Orca's Settings → Plugins.
+- **A development build** (`orca plugin dev load`) runs from its folder: update the folder and Orca reloads it.
+
+**Release notes** opens the release on GitHub. The first time either button opens a site, Orca asks you to allow it.
+
 ## Requests
 
 A dev-loaded Agent Monitor Mimamori (key `local.agent-monitor-mimamori`) answers these with `orca plugin dev request`:
@@ -75,6 +87,8 @@ orca plugin dev request $K pulse.get --json                                     
 orca plugin dev request $K pulse.focus --data '{"handle":"term_…"}' --json      # show a terminal
 orca plugin dev request $K pulse.close --data '{"handles":["term_…"]}' --json   # close terminals
 orca plugin dev request $K pulse.quit --data '{"pid":12345}' --json             # quit an agent outside Orca
+orca plugin dev request $K pulse.version --json                                  # the version and how it was installed
+orca plugin dev request $K pulse.checkUpdate --json                              # ask GitHub for the latest release
 ```
 
 `pulse.close`, `pulse.focus` and `pulse.quit` only accept terminals and processes the last sample listed. They do not ask twice: that is the panel's job, so only call them on things you mean to end.

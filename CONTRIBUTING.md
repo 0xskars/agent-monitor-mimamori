@@ -47,6 +47,7 @@ orca plugin release-entry .                     # the catalog entry builds
 | `src/history.ts` | The rolling RAM and CPU series, shared by the worker and the panel. |
 | `src/format.ts` | Bytes, percents, counts and durations. |
 | `src/protocol.ts` | The worker and panel contract. |
+| `src/update.ts` | The shipped version, SemVer, and the update check against the latest GitHub release. |
 | `src/node.d.ts` | Types for the few Node built-ins the worker uses. |
 | `src/ui/panel.html`, `panel.ts` | The sidebar panel: state, clicks, two-press confirms. |
 | `src/ui/view.ts` | Pure HTML builders for the panel. |

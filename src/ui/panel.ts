@@ -1,6 +1,7 @@
 // The sidebar panel: mirrors the worker's snapshots and history, and sends its few actions back.
 import { recordSample } from '../history'
 import type { PulseHistory, PulseSnapshot } from '../protocol'
+import { CATALOG_URL, releaseUrl } from '../update'
 import { FILTERS, IDLE, quitKey, RANGES, renderPanel, SETTINGS, SORTS, THEMES, type ViewState } from './view'
 
 const CONFIRM_MS = 4000
@@ -23,7 +24,8 @@ const view: ViewState & { expanded: Set<string>; closing: Set<string> } = {
   outsideOpen: false,
   range: '15m',
   settings: null,
-  theme: 'auto'
+  theme: 'auto',
+  version: { info: null, check: null }
 }
 let confirmTimer: number | undefined
 let armedAt = 0
@@ -151,7 +153,14 @@ root.addEventListener('click', (event) => {
         paint()
       } else {
         loadSettings()
+        if (!view.version.info) loadVersion()
       }
+      return
+    case 'check-update':
+      checkUpdate()
+      return
+    case 'open-link':
+      openLink(target.dataset.value)
       return
     case 'setting': {
       const setting = SETTINGS.find((option) => option.key === target.dataset.key)
@@ -245,6 +254,48 @@ function loadSettings(): void {
   orca.settings.get().then((values) => {
     view.settings = values
     paint()
+  }, report)
+}
+
+/** The version the worker shipped with; asking for it never starts a sample. */
+function loadVersion(): void {
+  orca.plugin.request('pulse.version').then((info) => {
+    view.version = { ...view.version, info }
+    paint()
+  }, report)
+}
+
+/** Only on a press, and one at a time: a press while one runs changes nothing. */
+function checkUpdate(): void {
+  if (!view.version.info || view.version.check === 'checking') return
+  view.version = { ...view.version, check: 'checking' }
+  paint()
+  orca.plugin.request('pulse.checkUpdate').then(
+    (check) => {
+      view.version = { ...view.version, check }
+      paint()
+    },
+    (error: unknown) => {
+      view.version = { ...view.version, check: null }
+      report(error)
+    }
+  )
+}
+
+/** Two fixed destinations: this plugin in Orca's plugin directory, or the GitHub page of the release
+ *  the last check found. Orca asks before opening a site the first time. */
+function openLink(which: string | undefined): void {
+  const check = view.version.check
+  const latest = check && check !== 'checking' && check.state === 'newer' ? check.latest : null
+  const url = which === 'catalog' ? CATALOG_URL : which === 'release' && latest ? releaseUrl(latest) : null
+  if (!url) return
+  if (!orca.shell) {
+    view.notice = { tone: 'info', text: `Open ${url} in your browser.` }
+    paint()
+    return
+  }
+  orca.shell.openExternal(url).then((result) => {
+    if (result.reason === 'consent-unavailable') report(new Error(`Orca couldn't ask to open ${url}. Open it in your browser.`))
   }, report)
 }
 
