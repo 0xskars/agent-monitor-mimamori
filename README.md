@@ -36,7 +36,7 @@ Get Agent Monitor Mimamori from [Orca plugins](https://orca.dev/plugins/0xskars/
 orca plugin install 0xskars/agent-monitor-mimamori
 ```
 
-Orca lists the access it asks for before it runs; [SECURITY.md](SECURITY.md) explains each one. The plugin writes no files and has no dependencies. Only **Check for updates** contacts GitHub's public API, without sending any agent or workspace data. RAM and CPU come from the `orca` CLI Orca ships with, on macOS, Linux and Windows.
+Orca lists the access it asks for before it runs; [SECURITY.md](SECURITY.md) explains each one. The plugin writes no files and has no dependencies. Only **Check for updates** contacts GitHub's public API, without sending any agent or workspace data. RAM and CPU come from the `orca` CLI Orca ships with, on macOS, Linux and Windows. If the worker can't find that CLI, it still shows agent status, tokens and subagents.
 
 ## License
 

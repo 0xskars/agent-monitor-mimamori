@@ -5,9 +5,9 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { cpus } from 'node:os'
-import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { ActivityTracker } from './activity'
+import { resolveCli } from './cli'
 import { recordSample } from './history'
 import {
   agentFromCommandLine,
@@ -58,23 +58,8 @@ const PROCESS_TABLE_EVERY_MS = 30_000
 const SESSION_LIMIT = 200
 const EXEC_TIMEOUT_MS = 15_000
 
-/** The CLI Orca ships beside its executable: `resources/bin` on Windows (`orca.exe`) and Linux
- *  (`orca-ide`), the app bundle's `Contents/Resources/bin/orca` on macOS. A bare name is not safe:
- *  Windows finds `Orca.exe` and a Linux AppImage puts its Electron `orca-ide` first on `PATH`, and
- *  the worker's environment starts either as Node. */
-function packagedCli(): string | null {
-  const bundle = /^(.*?\.app)\//.exec(process.execPath)?.[1]
-  const bin = join(dirname(process.execPath), 'resources', 'bin')
-  const candidates =
-    process.platform === 'win32'
-      ? [join(bin, 'orca.exe')]
-      : [...(bundle ? [join(bundle, 'Contents', 'Resources', 'bin', 'orca')] : []), join(bin, 'orca-ide'), join(bin, 'orca')]
-  return candidates.find((path) => existsSync(path)) ?? null
-}
-
-/** ORCA_CLI_COMMAND when the worker's environment has it; outside a packaged Orca, Linux names the
- *  CLI orca-ide (orca is the screen reader). */
-const ORCA_CLI = process.env.ORCA_CLI_COMMAND || packagedCli() || (process.platform === 'linux' ? 'orca-ide' : 'orca')
+const ORCA_CLI = resolveCli(process, existsSync)
+const MISSING_CLI = "Orca's CLI was not found."
 
 const POWERSHELL = `${process.env.SystemRoot ?? 'C:/Windows'}/System32/WindowsPowerShell/v1.0/powershell.exe`
 /** Every process with what `ps` gives elsewhere, plus its command line, as JSON. */
@@ -185,39 +170,48 @@ export default function activate(orca: OrcaWorkerApi): void {
     return running
   }
 
+  async function readUsage(now: number) {
+    if (!ORCA_CLI) return { sweep: null, terminals: null, ps: null, error: `Couldn't read RAM and CPU because ${MISSING_CLI}` }
+    const [sweep, terminals, ps] = await Promise.all([
+      runJson(['diagnostics', 'memory', '--json']).then(parseSweep).then(ok, failed<Sweep>),
+      runJson(['terminal', 'list', '--json']).then(parseTerminals).then(ok, failed<Map<string, CliTerminal>>),
+      readProcessTable(now, (procs) => (cpuSamples = recentCpu(procs, cpuSamples, now))).then(ok, failed<ProcessTable>)
+    ])
+    const reason = sweep.error ?? terminals.error
+    return {
+      sweep: sweep.value,
+      terminals: terminals.value,
+      ps: ps.value,
+      error: reason ? `Couldn't read RAM and CPU with \`${ORCA_CLI}\`: ${reason}` : null
+    }
+  }
+
   async function measure(): Promise<PulseSnapshot> {
     const now = Date.now()
     const coresNow = cpuTimes(cpus())
     const machine = machineCpu(coresBefore, coresNow)
     coresBefore = coresNow
     const config = await settings()
-    const [workspaces, sweep, terminals, ps] = await Promise.all([
-      readWorkspaces(),
-      runJson(['diagnostics', 'memory', '--json']).then(parseSweep).then(ok, failed<Sweep>),
-      runJson(['terminal', 'list', '--json']).then(parseTerminals).then(ok, failed<Map<string, CliTerminal>>),
-      readProcessTable(now, (procs) => (cpuSamples = recentCpu(procs, cpuSamples, now))).then(ok, failed<ProcessTable>),
-      readSessions(now)
-    ])
+    const [workspaces, { sweep, terminals, ps, error }] = await Promise.all([readWorkspaces(), readUsage(now), readSessions(now)])
     const rows = buildRows({
       now,
       idleMs: config.idleMs,
       workspaces,
-      terminals: terminals.value,
-      sweep: sweep.value,
-      children: ps.value?.children ?? null,
+      terminals,
+      sweep,
+      children: ps?.children ?? null,
       sessions,
       activity: (handle) => tracker.get(handle)
     })
     tracker.retain(new Set(rows.map((row) => row.handle)))
-    const error = sweep.error ?? terminals.error
     let strays: Stray[] = []
-    if (config.showStrays && ps.value) {
-      const { procs, children } = ps.value
-      const terminalPids = [...(sweep.value?.ptys.values() ?? [])].map((usage) => usage.pid)
+    if (config.showStrays && ps) {
+      const { procs, children } = ps
+      const terminalPids = [...(sweep?.ptys.values() ?? [])].map((usage) => usage.pid)
       const inside = [...orcaRoots(procs, process.pid), ...terminalPids]
       const hosts = scriptHostsOutside(procs, children, inside)
       // Windows read every command line with the table; elsewhere one `ps` reads the script hosts'.
-      const args = ps.value.args ?? (await readArgs(hosts))
+      const args = ps.args ?? (await readArgs(hosts))
       const scripts = new Map<number, string>()
       for (const pid of hosts) {
         const agent = agentFromCommandLine(args.get(pid) ?? '')
@@ -229,9 +223,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       at: now,
       rows,
       totals: totalsOf(rows),
-      app: sweep.value?.app ?? null,
-      machine: { cpu: machine, memory: sweep.value?.host ?? null },
-      error: error ? `Couldn't read RAM and CPU with \`${ORCA_CLI}\`: ${error}` : null,
+      app: sweep?.app ?? null,
+      machine: { cpu: machine, memory: sweep?.host ?? null },
+      error,
       closeMethod: config.closeMethod,
       cores: CORES,
       strays
@@ -463,6 +457,7 @@ function parsedFailure(stdout: string): string | null {
 
 /** Runs the orca CLI and unwraps its `{ ok, result | error }` envelope. */
 async function runJson(args: readonly string[]): Promise<unknown> {
+  if (!ORCA_CLI) throw new Error(MISSING_CLI)
   const output: unknown = JSON.parse(await run(ORCA_CLI, args))
   const failure = cliFailure(output)
   if (failure !== null) throw new Error(failure)

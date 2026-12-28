@@ -95,6 +95,6 @@ orca plugin dev request $K pulse.checkUpdate --json                             
 
 ## Troubleshooting
 
-- **"Couldn't read RAM and CPU"**: the worker could not run the `orca` CLI. It uses the one Orca ships with (`orca`, `orca-ide` on Linux, `orca.exe` on Windows), else that name from `PATH`. Status, tokens and subagents still work. If it keeps failing, [open an issue](https://github.com/0xskars/agent-monitor-mimamori/issues) with the message: Orca 1.4.308 does not pass `ORCA_CLI_COMMAND` to plugins, so setting it yourself does not help.
+- **"Couldn't read RAM and CPU"**: the worker could not run Orca's CLI. If it can't find the launcher, it skips process sampling and background **Close** rather than risk opening the desktop app. Status, tokens and subagents still work. If it keeps failing, [open an issue](https://github.com/0xskars/agent-monitor-mimamori/issues) with the message and your Orca version.
 - **No RAM for an SSH workspace**: Orca's resource sweep covers this machine only.
 - **Logs**: `orca plugin logs local.agent-monitor-mimamori` (or the key `orca plugin list` shows).

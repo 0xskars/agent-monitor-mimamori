@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Keep sampling in the background on Windows and Linux when Orca runs plugins in its new runtime. A missing CLI no longer risks bringing Orca's window to the front ([#5](https://github.com/0xskars/agent-monitor-mimamori/issues/5)).
+
 ## [0.1.5] - 2026-12-16
 
 ### Added

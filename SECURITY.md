@@ -8,11 +8,11 @@ Fixes go into the latest version.
 
 ## What Agent Monitor Mimamori can do
 
-Agent Monitor Mimamori is a `trusted-worker` plugin: its worker runs as a Node.js process on the Orca host with your user account's access. It writes no files, has no dependencies, and makes one network request only when you press **Check for updates** (below).
+Agent Monitor Mimamori is a `trusted-worker` plugin: its worker runs in Orca's plugin host with your user account's access. It writes no files, has no dependencies, and makes one network request only when you press **Check for updates** (below).
 
 What it runs:
 
-- `orca diagnostics memory --json` and `orca terminal list --json` every few seconds while the panel is open and every 30 seconds otherwise, for RAM and CPU per terminal. The CLI is `ORCA_CLI_COMMAND` when Orca sets it, else the one Orca ships in its own `resources/bin` (`orca-ide` on Linux), else `orca` (`orca-ide` on Linux) from `PATH`.
+- `orca diagnostics memory --json` and `orca terminal list --json` every few seconds while the panel is open and every 30 seconds otherwise, for RAM and CPU per terminal. The worker uses the launcher path Orca supplies in `ORCA_CLI_COMMAND`, or the CLI in Orca's own `resources/bin` (`orca-ide` on Linux). It never searches `PATH`: a bare name can start the desktop app.
 - `/bin/ps`, for the processes under each terminal and for agents running outside Orca, and `ps -o pid=,args=` for the command lines of Node, Bun and Deno processes outside Orca, to tell agent CLIs from other scripts. On Windows, one `Get-CimInstance Win32_Process` query through `powershell.exe` instead, at most every 30 seconds, and `Get-Process` (and, for a script, its command line) before **Quit**.
 - `orca terminal close --terminal <id>`, only after you press **Close** twice, and only for a terminal the panel shows.
 
