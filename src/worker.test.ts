@@ -91,7 +91,15 @@ test('without the CLI, agents still show from the plugin API and the reason is g
     snapshot.rows.map((row) => [row.handle, row.title, row.workspace, row.state, row.memory]),
     [['term_a', 'Fix the build', 'demo', 'done', null]]
   )
-  assert.match(snapshot.error ?? '', /\/nonexistent\/orca not found/)
+  assert.equal(snapshot.error, "Couldn't read RAM and CPU because Orca's CLI was not found.")
+  const again = await worker.request('pulse.sample')
+  assert.equal(again.error, snapshot.error)
+  assert.deepEqual(await worker.request('pulse.close', { handles: ['term_a'] }), {
+    closed: [],
+    failed: [{ handle: 'term_a', error: "Orca's CLI was not found." }]
+  })
+  assert.deepEqual(worker.host.callsOf('terminal.focus'), [])
+  assert.deepEqual(worker.host.callsOf('terminal.close'), [])
   assert.deepEqual(worker.refusals, [])
 })
 

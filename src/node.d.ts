@@ -1,4 +1,4 @@
-// The few Node built-ins the worker uses; it runs in Node, but the plugin has no @types/node.
+// The few Node built-ins the worker uses; the plugin has no @types/node.
 declare module 'node:child_process' {
   export function execFile(
     file: string,
@@ -18,13 +18,20 @@ declare module 'node:os' {
 }
 
 declare module 'node:path' {
-  export function dirname(path: string): string
-  export function join(...parts: string[]): string
+  type Paths = {
+    basename(path: string): string
+    dirname(path: string): string
+    isAbsolute(path: string): boolean
+    join(...parts: string[]): string
+  }
+  export const posix: Paths
+  export const win32: Paths
 }
 
 declare const process: {
   readonly env: Record<string, string | undefined>
   readonly execPath: string
+  cwd(): string
   readonly platform: string
   readonly pid: number
   kill(pid: number, signal: 'SIGTERM'): true
