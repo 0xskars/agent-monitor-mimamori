@@ -34,7 +34,7 @@ orca plugin test .                              # unit and worker tests (*.test.
 orca plugin release-entry .                     # the catalog entry builds
 ```
 
-`orca plugin check .` also mounts the worker and checks the panel; it needs the Orca app, so run it locally.
+`orca plugin check .` runs without the app. It renders components panels, not this plugin's HTML panel. The worker tests above mount the worker; use a dev load to check the panel in Orca.
 
 ## Code map
 

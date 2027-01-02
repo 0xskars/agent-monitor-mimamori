@@ -16,16 +16,14 @@ fi
 echo "${sha256}  $cache/$deb" | sha256sum -c -
 
 rm -rf "$root" && mkdir -p "$root"
+# The standalone CLI resolves both typings and the test kit from its own template.
+template="opt/Orca/resources/orcad-template"
 dpkg-deb --fsys-tarfile "$cache/$deb" | tar -x -C "$root" \
-  ./opt/Orca/resources/orcad-template/out \
-  ./opt/Orca/resources/plugins \
-  ./opt/Orca/resources/app.asar.unpacked/resources/plugins
-resources="$root/opt/Orca/resources"
-# The CLI looks for the test kit beside the typings; the package keeps it unpacked from the app archive.
-cp "$resources"/app.asar.unpacked/resources/plugins/declarative/*.mjs "$resources/plugins/declarative/"
+  "./$template/out" \
+  "./$template/resources/plugins"
 
 mkdir -p "$root/bin"
-printf '#!/usr/bin/env bash\nexec node "%s" "$@"\n' "$resources/orcad-template/out/cli/index.js" > "$root/bin/orca"
+printf '#!/usr/bin/env bash\nexec node "%s" "$@"\n' "$root/$template/out/cli/index.js" > "$root/bin/orca"
 chmod +x "$root/bin/orca"
 echo "$root/bin" >> "$GITHUB_PATH"
 echo "Orca CLI ${version} ready"
